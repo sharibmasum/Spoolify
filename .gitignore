@@ -1,0 +1,20 @@
+# dependencies
+node_modules/
+
+# env files
+.env
+.env.local
+
+# sqlite db
+*.db
+*.sqlite
+*.sqlite3
+
+# build output
+dist/
+build/
+
+# os / editor
+.DS_Store
+.vscode/
+*.log
