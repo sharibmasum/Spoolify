@@ -17,8 +17,8 @@ export default function App() {
   }, []);
 
   return (
-    <main style={{ fontFamily: "sans-serif", padding: "2rem" }}>
-      <h1>Spoolify</h1>
+    <main style={{ fßontFamily: "sans-serif", padding: "2rem" }}>
+      <h1>sdnasiodnas</h1>
       <p>Job list (mock data — swap for GET /api/jobs once it exists)</p>
       <table border="1" cellPadding="8" style={{ borderCollapse: "collapse" }}>
         <thead>
