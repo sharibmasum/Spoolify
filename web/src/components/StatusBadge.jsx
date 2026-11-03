@@ -5,7 +5,11 @@ function resolveStatus(job) {
   if (job.status === "ACTIVE") return { token: "active", label: "ACTIVE" };
 
   if (job.status === "OUTPUT") {
-    const code = parseInt(String(job.returnCode).replace(/\D/g, ""), 10) || 0;
+    const ccMatch = /^CC\s*(\d+)/.exec(job.returnCode || "");
+    if (!ccMatch) {
+      return { token: "output-fail", label: `OUTPUT · ${job.returnCode}` };
+    }
+    const code = parseInt(ccMatch[1], 10);
     if (code === 0) return { token: "output-ok", label: "OUTPUT · CC 0000" };
     if (code <= 4) return { token: "output-warn", label: `OUTPUT · ${job.returnCode}` };
     return { token: "output-fail", label: `OUTPUT · ${job.returnCode}` };
