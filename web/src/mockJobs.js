@@ -16,4 +16,6 @@ export const mockJobs = [
   { id: "JOB00013", name: "STMTPRNT", owner: "JORDAN", status: "INPUT", returnCode: null },
   { id: "JOB00014", name: "ARCHIVE99", owner: "PRIYA", status: "OUTPUT", returnCode: "CC 0000" },
   { id: "JOB00015", name: "COBOLCMP", owner: "MORGAN", status: "OUTPUT", returnCode: "ABEND S0C7" },
+  { id: "JOB00016", name: "BADJCL2", owner: "NIKOL", status: "OUTPUT", returnCode: "JCL ERROR" },
+  { id: "JOB00017", name: "ARCHIVE", owner: "ALEX", status: "OUTPUT", returnCode: "CANCELED" },
 ];
