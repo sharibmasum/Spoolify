@@ -1,0 +1,83 @@
+:root {
+  /* Surfaces */
+  --color-bg: #f5f6f8;
+  --color-surface: #ffffff;
+  --color-border: #e2e5ea;
+
+  /* Text */
+  --color-text: #1a1d23;
+  --color-text-muted: #6b7280;
+  --color-text-faint: #9aa1ab;
+
+  /* Brand accent */
+  --color-accent: #2f6fed;
+  --color-accent-soft: #eaf0fe;
+
+  /* Job status colors */
+  --status-input: #6b7280;
+  --status-input-bg: #eef0f2;
+
+  --status-active: #2f6fed;
+  --status-active-bg: #eaf0fe;
+
+  --status-output-ok: #1f9254;
+  --status-output-ok-bg: #e7f6ee;
+
+  --status-output-warn: #b4790e;
+  --status-output-warn-bg: #fdf2e0;
+
+  --status-output-fail: #c23b3b;
+  --status-output-fail-bg: #fbe9e9;
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* Radius / shadow */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.06);
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto,
+    Helvetica, Arial, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, "Cascadia Code", Menlo, monospace;
+
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-regular);
+  line-height: 1.45;
+}
+
+#root {
+  min-height: 100vh;
+}

@@ -1,12 +1,14 @@
-import { mockJobs } from "./mockJobs.js";
+import PageShell from "./components/PageShell.jsx";
 import JobList from "./JobList.jsx";
+import { mockJobs } from "./mockJobs.js";
 
 export default function App() {
   return (
-    <main style={{ fontFamily: "sans-serif", padding: "2rem" }}>
-      <h1>Spoolify</h1>
-      <p>Job list (mock data — swap for GET /api/jobs once it exists)</p>
+    <PageShell
+      title="Jobs"
+      description="Jobs submitted to the mainframe, newest first."
+    >
       <JobList jobs={mockJobs} />
-    </main>
+    </PageShell>
   );
 }
