@@ -1,0 +1,275 @@
+import express from "express";
+import { mockJobs } from "../web/src/mockJobs.js";
+
+const app = express();
+const port = process.env.MOCK_PORT || 4000;
+
+app.use(express.json({ limit: "1mb" }));
+
+// Copy seed data so this server can change it independently.
+const jobs = new Map(mockJobs.map((job) => [job.id, { ...job }]));
+const clients = new Set();
+const timers = new Map();
+const results = new Map();
+const submittedJcl = new Map();
+
+const validName = /^[A-Z@#$][A-Z0-9@#$]{0,7}$/i;
+const allowedResults = new Set([
+  "CC 0000",
+  "CC 0008",
+  "JCL ERROR",
+  "ABEND S0C7",
+]);
+
+let nextJobNumber =
+  Math.max(...mockJobs.map((job) => Number(job.jobId.slice(3)))) + 1;
+
+function broadcast(data, event) {
+  const message =
+    (event ? `event: ${event}\n` : "") +
+    `data: ${JSON.stringify(data)}\n\n`;
+
+  for (const client of clients) {
+    client.write(message);
+  }
+}
+
+function schedule(job) {
+  if (job.status === "OUTPUT") return;
+
+  const timer = setTimeout(() => {
+    timers.delete(job.id);
+
+    // A deleted job must never advance or reappear.
+    if (!jobs.has(job.id)) return;
+
+    job.status = job.status === "INPUT" ? "ACTIVE" : "OUTPUT";
+
+    if (job.status === "OUTPUT") {
+      job.returnCode = results.get(job.id) || "CC 0000";
+    }
+
+    broadcast(job);
+    schedule(job);
+  }, 3000);
+
+  timers.set(job.id, timer);
+}
+
+function findJob(req, res, next) {
+  const job = jobs.get(req.params.id);
+
+  if (!job) {
+    return res.status(404).json({ error: "Job not found" });
+  }
+
+  req.job = job;
+  next();
+}
+
+function spoolFiles(job) {
+  if (job.status !== "OUTPUT") return [];
+
+  const jcl =
+    submittedJcl.get(job.id) ||
+    `//${job.name} JOB (ACCT),'MOCK JOB'\n//STEP1 EXEC PGM=IEFBR14`;
+
+  let diagnostic = "IEF142I STEP1 - STEP WAS EXECUTED - COND CODE 0000";
+
+  if (job.returnCode === "JCL ERROR") {
+    diagnostic = "IEFC452I JOB NOT RUN - JCL ERROR\nIEFC605I INVALID JCL";
+  } else if (job.returnCode.startsWith("ABEND")) {
+    diagnostic = `IEF450I STEP1 - ${job.returnCode}\nSIMULATED PROGRAM FAILURE`;
+  } else if (job.returnCode === "CANCELED") {
+    diagnostic = "IEF452I JOB CANCELED";
+  } else {
+    diagnostic = `IEF142I STEP1 - STEP WAS EXECUTED - ${job.returnCode}`;
+  }
+
+  return [
+    {
+      id: "1",
+      ddName: "JESMSGLG",
+      stepName: "JES2",
+      procStep: null,
+      content:
+        `$HASP373 ${job.name} STARTED\n` +
+        `$HASP395 ${job.name} ENDED - ${job.returnCode}\n`,
+    },
+    {
+      id: "2",
+      ddName: "JESJCL",
+      stepName: "JES2",
+      procStep: null,
+      content: `${jcl}\n`,
+    },
+    {
+      id: "3",
+      ddName: "JESYSMSG",
+      stepName: "JES2",
+      procStep: null,
+      content: `${diagnostic}\n`,
+    },
+  ];
+}
+
+app.get("/api/stream", (req, res) => {
+  res.set({
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  });
+
+  res.flushHeaders();
+  res.write(": connected\n\n");
+  clients.add(res);
+
+  const heartbeat = setInterval(() => {
+    res.write(": heartbeat\n\n");
+  }, 15000);
+
+  req.on("close", () => {
+    clients.delete(res);
+    clearInterval(heartbeat);
+  });
+});
+
+app.post("/api/jobs", (req, res) => {
+  if (!req.is("application/json")) {
+    return res.status(415).json({
+      error: "Content-Type must be application/json",
+    });
+  }
+
+  const { jcl, owner = "SHARIB", mockResult = "CC 0000" } = req.body;
+
+  if (typeof jcl !== "string" || !jcl.trim()) {
+    return res.status(400).json({ error: "jcl must be a nonempty string" });
+  }
+
+  const jobStatement =
+    /^\/\/([A-Z@#$][A-Z0-9@#$]{0,7})[ \t]+JOB(?:[ \t,]|$)/im.exec(jcl);
+
+  if (!jobStatement) {
+    return res.status(400).json({
+      error: "jcl must contain a valid JOB statement",
+    });
+  }
+
+  if (typeof owner !== "string" || !validName.test(owner)) {
+    return res.status(400).json({ error: "Invalid owner name" });
+  }
+
+  if (!allowedResults.has(mockResult)) {
+    return res.status(400).json({ error: "Invalid mockResult" });
+  }
+
+  const name = jobStatement[1].toUpperCase();
+  const jobId = `JOB${String(nextJobNumber++).padStart(5, "0")}`;
+  const job = {
+    id: `${name}-${jobId}`,
+    jobId,
+    name,
+    owner: owner.toUpperCase(),
+    status: "INPUT",
+    returnCode: null,
+  };
+
+  jobs.set(job.id, job);
+  results.set(job.id, mockResult);
+  submittedJcl.set(job.id, jcl);
+
+  broadcast(job);
+  schedule(job);
+
+  res.location(`/api/jobs/${job.id}`).status(201).json(job);
+});
+
+app.get("/api/jobs", (req, res) => {
+  const allowed = new Set(["owner", "name", "status"]);
+
+  for (const [key, value] of Object.entries(req.query)) {
+    if (!allowed.has(key) || typeof value !== "string") {
+      return res.status(400).json({ error: "Invalid query parameters" });
+    }
+  }
+
+  const owner = req.query.owner?.toUpperCase();
+  const name = req.query.name?.toUpperCase();
+  const status = req.query.status?.toUpperCase();
+
+  if (status !== undefined && !["INPUT", "ACTIVE", "OUTPUT"].includes(status)) {
+    return res.status(400).json({ error: "Invalid status filter" });
+  }
+
+  const matchingJobs = [...jobs.values()].filter(
+    (job) =>
+      (owner === undefined || job.owner === owner) &&
+      (name === undefined || job.name.includes(name)) &&
+      (status === undefined || job.status === status),
+  );
+
+  res.json(matchingJobs);
+});
+
+app.get("/api/jobs/:id", findJob, (req, res) => {
+  res.json(req.job);
+});
+
+app.get("/api/jobs/:id/files", findJob, (req, res) => {
+  const files = spoolFiles(req.job).map(({ content, ...metadata }) => metadata);
+  res.json(files);
+});
+
+app.get("/api/jobs/:id/files/:fileId", findJob, (req, res) => {
+  const file = spoolFiles(req.job).find(
+    (entry) => entry.id === req.params.fileId,
+  );
+
+  if (!file) {
+    return res.status(404).json({ error: "Spool file not found" });
+  }
+
+  res.json(file);
+});
+
+app.delete("/api/jobs/:id", findJob, (req, res) => {
+  const { id } = req.job;
+
+  clearTimeout(timers.get(id));
+  timers.delete(id);
+  jobs.delete(id);
+  results.delete(id);
+  submittedJcl.delete(id);
+
+  broadcast({ id }, "job-deleted");
+  res.status(204).end();
+});
+
+app.use((req, res) => {
+  res.status(404).json({ error: "Route not found" });
+});
+
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+
+  if (error.type === "entity.too.large") {
+    return res.status(413).json({ error: "Request body exceeds 1 MiB" });
+  }
+
+  if (error.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "Invalid JSON body" });
+  }
+
+  console.error(error);
+  res.status(500).json({ error: "Internal server error" });
+});
+
+app.listen(port, () => {
+  console.log(`Mock server running at http://localhost:${port}`);
+
+  for (const job of jobs.values()) {
+    schedule(job);
+  }
+});
