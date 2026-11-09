@@ -68,14 +68,11 @@ The user Z12345 successfully connected to z/OSMF on 'S0W1.DAL-EBIS.IHOST.COM'.
 
 ### Optional: the server's connection test
 
-The server reads its login from `server/.env`, not from your Zowe profile. Create `server/.env`:
+The server reads its login from `server/.env`, not from your Zowe profile. Create it from the example, then fill in
+your own user ID and mainframe password:
 
-```
-MAINFRAME_HOST=204.90.115.200
-MAINFRAME_PORT=10443
-MAINFRAME_USER=Z12345
-MAINFRAME_PASSWORD=yourpassword
-MAINFRAME_REJECT_UNAUTHORIZED=false
+```bash
+cd server && cp .env.example .env
 ```
 
 Then:
@@ -162,3 +159,25 @@ Hello-world finishes in under a second, so you'll usually only see `OUTPUT`. Tha
   it was replaced with your user ID.
 - **`IEB352I WARNING` in `SYSPRINT`:** harmless. The job still ends with `CC 0000`.
 - **No job class:** the JCL doesn't set one, and Z Xplore runs it in class A.
+
+## 5. Run the server
+
+With `server/.env` filled in:
+
+```bash
+cd server && npm run dev
+```
+
+The server listens on port 4000 and talks to z/OSMF through the Zowe SDK.
+
+| Endpoint | What it does |
+|---|---|
+| `POST /api/jobs` | Submits the JCL in the JSON body's `jcl` field |
+| `GET /api/jobs` | Lists your jobs; can filter by `owner`, `name` and `status` |
+| `GET /api/stream` | Sends live job updates, checking the mainframe about every 5 seconds |
+| `GET /api/jobs/:id` | Returns the job's status, and its return code once it reaches `OUTPUT` |
+| `GET /api/jobs/:id/files` | Lists the job's spool files once it reaches `OUTPUT` |
+| `GET /api/jobs/:id/files/:fileId` | Returns one spool file's content |
+| `DELETE /api/jobs/:id` | Cancels a queued or running job and keeps its output; returns 409 if it has already finished |
+
+`:id` can be the JES ID (`JOB02657`) or the full ID the API returns (`HELLO-JOB02657`).

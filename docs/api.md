@@ -15,6 +15,27 @@ Base URL: `http://localhost:4000`
 The mock server uses in-memory data seeded from `web/src/mockJobs.js`.
 Restarting the server resets all changes. No mainframe connection is required.
 
+## Running the real server
+
+From the `server` directory, with `server/.env` filled in:
+
+```sh
+npm run dev
+```
+
+It uses the same base URL and the same responses as the mock, with these differences:
+
+- `POST /api/jobs` ignores `owner` and `mockResult`. The owner is the logged-in user.
+- `GET /api/jobs` without `owner` returns only the logged-in user's jobs.
+- `:id` can also be a bare job ID such as `JOB00015`.
+- Job objects also include `jobName`, which has the same value as `name`.
+- `GET /api/stream` checks the mainframe about every 5 seconds, so updates can
+  arrive up to 5 seconds late and a short-lived status may never be sent.
+- If the mainframe rejects the login, the stream stops checking until the server
+  restarts, so that retries cannot lock the account.
+
+## Requests and responses
+
 JSON requests must use `Content-Type: application/json`.
 All responses are JSON except the SSE stream and successful DELETE responses.
 
@@ -56,10 +77,13 @@ Errors use this shape:
 Common status codes:
 
 - `400 Bad Request`: invalid JSON, request fields, or query parameters.
+- `401 Unauthorized`: real server only; the mainframe rejected the login in `server/.env`.
 - `404 Not Found`: unknown job, spool file, or route.
+- `409 Conflict`: the job has already finished, so it cannot be canceled.
 - `413 Payload Too Large`: request body exceeds 1 MiB.
 - `415 Unsupported Media Type`: POST request is not application/json.
-- `500 Internal Server Error`: unexpected server failure.
+- `500 Internal Server Error`: unexpected server failure, or `server/.env` is incomplete.
+- `502 Bad Gateway`: real server only; the mainframe is unreachable or returned an error.
 
 ## 1. Submit a job
 
@@ -68,7 +92,7 @@ Common status codes:
 Body:
 
 - `jcl` (required): nonempty JCL string containing a JOB statement.
-- `owner` (optional): 1–8 characters, starting with a letter, `@`, `#`,
+- `owner` (optional, mock only): 1–8 characters, starting with a letter, `@`, `#`,
   or `$`, followed by letters, digits, `@`, `#`, or `$`. Defaults to SHARIB.
 - `mockResult` (optional, mock only): `CC 0000`, `CC 0008`, `JCL ERROR`,
   or `ABEND S0C7`. Defaults to `CC 0000`.
@@ -237,7 +261,7 @@ Response: `200 OK`. Content is a string with newline-separated text.
 
 Errors: `404`, including when a job has no available spool files yet.
 
-## 6. Cancel and remove a job
+## 6. Cancel a job
 
 `DELETE /api/jobs/:id`
 
@@ -252,12 +276,14 @@ DELETE /api/jobs/HELLOJOB-JOB00015
 
 Response: `204 No Content`, with no response body.
 
-Deleting an INPUT or ACTIVE job cancels its pending transitions.
-Deleting any job removes it and its spool files from memory.
-Subsequent requests for that job return 404.
-The stream emits a `job-deleted` event.
+This cancels an INPUT or ACTIVE job. It does not remove the job.
+The job and its spool files stay available, and the job ends with status
+`OUTPUT` and return code `CANCELED`. The stream sends a normal job update.
 
-Errors: `404`.
+The mock cancels immediately. On the real server the job can take a moment
+to stop, so clients should keep watching it until it reaches `OUTPUT`.
+
+Errors: `404`, or `409` if the job has already finished.
 
 ## 7. Subscribe to job changes
 
@@ -287,14 +313,6 @@ The data is the complete shared job object:
 data: {"id":"HELLOJOB-JOB00015","jobId":"JOB00015","name":"HELLOJOB","owner":"SHARIB","status":"ACTIVE","returnCode":null}
 
 data: {"id":"HELLOJOB-JOB00015","jobId":"JOB00015","name":"HELLOJOB","owner":"SHARIB","status":"OUTPUT","returnCode":"CC 0000"}
-
-```
-
-Deletion sends a named event:
-
-```text
-event: job-deleted
-data: {"id":"HELLOJOB-JOB00015"}
 
 ```
 
