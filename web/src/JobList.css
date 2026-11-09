@@ -1,0 +1,62 @@
+/* Styles the jobs table using shared theme colors. */
+
+.job-list {
+  overflow-x: auto;
+  border: 1px solid var(--color-border, #d1d5db);
+  border-radius: 12px;
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text, #111827);
+  font-family: sans-serif;
+}
+
+.job-list__table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.job-list__caption {
+  padding: 1rem;
+  text-align: left;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.job-list__table th,
+.job-list__table td {
+  padding: 0.9rem 1rem;
+  border-bottom: 1px solid var(--color-border, #d1d5db);
+}
+
+.job-list__table th {
+  background: var(--color-bg, #f8fafc);
+  color: var(--color-text-muted, #475569);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.job-list__table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.job-list__id {
+  font-family: monospace;
+}
+
+.job-list__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* A fixed width keeps the row still as the indicator changes. */
+.job-list__activity {
+  width: 1rem;
+  color: var(--color-status-active, #1d4ed8);
+  text-align: center;
+}
+
+.job-list__pending {
+  color: var(--color-text-muted, #475569);
+  font-size: 0.85rem;
+}
