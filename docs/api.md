@@ -31,8 +31,8 @@ It uses the same base URL and the same responses as the mock, with these differe
 - Job objects also include `jobName`, which has the same value as `name`.
 - `GET /api/stream` checks the mainframe about every 5 seconds, so updates can
   arrive up to 5 seconds late and a short-lived status may never be sent.
-- If the mainframe rejects the login, the stream stops checking until the server
-  restarts, so that retries cannot lock the account.
+- If the mainframe rejects the login, the stream sends `stream-stopped` and stops
+  checking until the server restarts, so that retries cannot lock the account.
 
 ## Requests and responses
 
@@ -315,6 +315,20 @@ data: {"id":"HELLOJOB-JOB00015","jobId":"JOB00015","name":"HELLOJOB","owner":"SH
 data: {"id":"HELLOJOB-JOB00015","jobId":"JOB00015","name":"HELLOJOB","owner":"SHARIB","status":"OUTPUT","returnCode":"CC 0000"}
 
 ```
+
+If live updates stop because the mainframe rejected the login, a named event
+is sent to connected clients, and to any client that connects afterwards:
+
+```text
+event: stream-stopped
+data: {"error":"Mainframe login failed. Live updates are stopped until the server restarts."}
+
+```
+
+The connection stays open but no more job updates arrive, so clients should
+tell the user. Reconnecting does not help until the server restarts.
+
+To simulate this on the mock, connect with `GET /api/stream?mockStreamStopped=true`.
 
 Each message ends with a blank line.
 A heartbeat comment is sent about every 15 seconds.

@@ -3,6 +3,9 @@ import { buildSession, toApiJob } from "./mainframe.js";
 
 const POLL_MS = 5000;
 const HEARTBEAT_MS = 15000;
+const STREAM_STOPPED_EVENT = `event: stream-stopped\ndata: ${JSON.stringify({
+  error: "Mainframe login failed. Live updates are stopped until the server restarts.",
+})}\n\n`;
 
 const clients = new Set();
 const lastSeen = new Map();
@@ -43,6 +46,9 @@ async function pollForChanges() {
       if (Number(err.errorCode) === 401) {
         authFailed = true;
         console.error("Job stream stopped: mainframe login failed. Fix server/.env and restart.");
+        for (const client of clients) {
+          client.write(STREAM_STOPPED_EVENT);
+        }
         return;
       }
       if (err.message !== lastError) console.error(`Job stream poll failed: ${err.message}`);
@@ -76,6 +82,7 @@ export function handleStream(req, res) {
   res.flushHeaders();
   res.write(": connected\n\n");
   clients.add(res);
+  if (authFailed) res.write(STREAM_STOPPED_EVENT);
   startPolling();
 
   const heartbeat = setInterval(() => {

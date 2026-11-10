@@ -120,7 +120,16 @@ app.get("/api/stream", (req, res) => {
 
   res.flushHeaders();
   res.write(": connected\n\n");
-  clients.add(res);
+
+  if (req.query.mockStreamStopped === "true") {
+    res.write(
+      `event: stream-stopped\ndata: ${JSON.stringify({
+        error: "Mainframe login failed. Live updates are stopped until the server restarts.",
+      })}\n\n`,
+    );
+  } else {
+    clients.add(res);
+  }
 
   const heartbeat = setInterval(() => {
     res.write(": heartbeat\n\n");
