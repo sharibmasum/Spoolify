@@ -40,9 +40,6 @@ function schedule(job) {
   const timer = setTimeout(() => {
     timers.delete(job.id);
 
-    // A deleted job must never advance or reappear.
-    if (!jobs.has(job.id)) return;
-
     job.status = job.status === "INPUT" ? "ACTIVE" : "OUTPUT";
 
     if (job.status === "OUTPUT") {
@@ -123,7 +120,16 @@ app.get("/api/stream", (req, res) => {
 
   res.flushHeaders();
   res.write(": connected\n\n");
-  clients.add(res);
+
+  if (req.query.mockStreamStopped === "true") {
+    res.write(
+      `event: stream-stopped\ndata: ${JSON.stringify({
+        error: "Mainframe login failed. Live updates are stopped until the server restarts.",
+      })}\n\n`,
+    );
+  } else {
+    clients.add(res);
+  }
 
   const heartbeat = setInterval(() => {
     res.write(": heartbeat\n\n");
@@ -235,15 +241,18 @@ app.get("/api/jobs/:id/files/:fileId", findJob, (req, res) => {
 });
 
 app.delete("/api/jobs/:id", findJob, (req, res) => {
-  const { id } = req.job;
+  const { job } = req;
 
-  clearTimeout(timers.get(id));
-  timers.delete(id);
-  jobs.delete(id);
-  results.delete(id);
-  submittedJcl.delete(id);
+  if (job.status === "OUTPUT") {
+    return res.status(409).json({ error: "Job has already finished" });
+  }
 
-  broadcast({ id }, "job-deleted");
+  clearTimeout(timers.get(job.id));
+  timers.delete(job.id);
+  job.status = "OUTPUT";
+  job.returnCode = "CANCELED";
+
+  broadcast(job);
   res.status(204).end();
 });
 

@@ -1,25 +1,212 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
+import { CancelJobs, GetJobs, SubmitJobs } from "@zowe/zos-jobs-for-zowe-sdk";
+import { handleStream, publishJob } from "./job-stream.js";
+import { buildSession, toApiFile, toApiJob } from "./mainframe.js";
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
 
 const PORT = process.env.PORT || 4000;
 
-// Placeholder for the week 1 task: wire this up to a real job submission
-// (by hand with the Zowe CLI first, then through the Zowe Node SDK).
-app.post("/api/jobs", (req, res) => {
-  res.json({
-    jobName: "HELLOJOB",
-    jobId: "JOB00001",
-    status: "INPUT",
-  });
-});
+// Matches a bare JES ID (JOB00015) or a full API ID (HELLO-JOB00015).
+const JOB_REF = /^(?:([A-Z@#$][A-Z0-9@#$]{0,7})-)?([A-Z0-9]{1,8})$/;
+const JOB_STATEMENT = /^\/\/\S+\s+JOB(\s|$)/m;
+const VALID_OWNER = /^[A-Z@#$][A-Z0-9@#$]{0,7}$/;
+const LIST_FILTERS = new Set(["owner", "name", "status"]);
+const JOB_STATUSES = ["INPUT", "ACTIVE", "OUTPUT"];
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const jobNotFound = () => new HttpError(404, "Job not found");
+
+function parseListFilters(query) {
+  for (const [key, value] of Object.entries(query)) {
+    if (!LIST_FILTERS.has(key) || typeof value !== "string") {
+      throw new HttpError(400, "Invalid query parameters");
+    }
+  }
+
+  const owner = query.owner?.toUpperCase();
+  const name = query.name?.toUpperCase();
+  const status = query.status?.toUpperCase();
+  if (status !== undefined && !JOB_STATUSES.includes(status)) {
+    throw new HttpError(400, "Invalid status filter");
+  }
+  return { owner, name, status };
+}
+
+// getStatus needs the job name as well as the ID, so a bare JES ID is looked up first.
+async function findJob(session, ref) {
+  const match = JOB_REF.exec(ref.toUpperCase());
+  if (!match) throw jobNotFound();
+
+  const [, jobName, jobId] = match;
+  if (jobName) return GetJobs.getStatus(session, jobName, jobId);
+
+  const [job] = await GetJobs.getJobsByParameters(session, { jobid: jobId, owner: "*" });
+  if (!job) throw jobNotFound();
+  return job;
+}
+
+// z/OSMF puts its JSON error body in causeErrors.
+function parseZosmfError(err) {
+  try {
+    return JSON.parse(err.causeErrors);
+  } catch {
+    return null;
+  }
+}
+
+function toHttpError(err) {
+  if (err instanceof HttpError) return err;
+
+  const zosmfStatus = Number(err.errorCode);
+  const zosmf = parseZosmfError(err);
+
+  if (zosmfStatus === 401) {
+    return new HttpError(401, "Mainframe authentication failed: check MAINFRAME_USER and MAINFRAME_PASSWORD.");
+  }
+  // z/OSMF reports an unknown job as HTTP 400, category 6, reason 10.
+  if (zosmfStatus === 404 || (zosmf?.category === 6 && zosmf?.reason === 10)) {
+    return jobNotFound();
+  }
+  if (zosmfStatus === 400) {
+    return new HttpError(400, zosmf?.message || "The mainframe rejected the request.");
+  }
+  if (zosmfStatus) {
+    return new HttpError(502, zosmf?.message || `The mainframe returned HTTP ${zosmfStatus}.`);
+  }
+  if (err.message?.startsWith("Mainframe connection is not configured")) {
+    return new HttpError(500, err.message);
+  }
+  return new HttpError(502, "Could not reach the mainframe.");
+}
+
+function sendError(res, err) {
+  const httpError = toHttpError(err);
+  if (httpError.status >= 500) console.error(err.message);
+  res.status(httpError.status).json({ error: httpError.message });
+}
+
+// Express 4 does not catch rejected async handlers, so every Zowe call runs through this.
+const route = (handler) => async (req, res) => {
+  try {
+    await handler(req, res);
+  } catch (err) {
+    sendError(res, err);
+  }
+};
+
+app.post(
+  "/api/jobs",
+  route(async (req, res) => {
+    if (!req.is("application/json")) {
+      throw new HttpError(415, "Content-Type must be application/json");
+    }
+    const { jcl } = req.body;
+    if (typeof jcl !== "string" || !JOB_STATEMENT.test(jcl)) {
+      throw new HttpError(400, "jcl must be a string containing a JOB statement");
+    }
+
+    const job = await SubmitJobs.submitJcl(buildSession(), jcl);
+    // z/OSMF leaves owner blank on submit; the submitter is the session user.
+    const apiJob = toApiJob({ ...job, owner: job.owner || process.env.MAINFRAME_USER.toUpperCase() });
+    publishJob(apiJob);
+    res.status(201).location(`/api/jobs/${apiJob.id}`).json(apiJob);
+  })
+);
+
+app.get(
+  "/api/jobs",
+  route(async (req, res) => {
+    const { owner, name, status } = parseListFilters(req.query);
+
+    // z/OSMF treats * as a wildcard, but this filter is an exact match.
+    if (owner !== undefined && !VALID_OWNER.test(owner)) {
+      res.json([]);
+      return;
+    }
+
+    // Without an owner, z/OSMF returns the logged-in user's jobs.
+    const jobs = await GetJobs.getJobsByParameters(buildSession(), owner ? { owner } : {});
+    res.json(
+      jobs
+        .map(toApiJob)
+        .filter((job) => (!name || job.name.includes(name)) && (!status || job.status === status))
+    );
+  })
+);
+
+app.get(
+  "/api/jobs/:id",
+  route(async (req, res) => {
+    res.json(toApiJob(await findJob(buildSession(), req.params.id)));
+  })
+);
+
+app.get(
+  "/api/jobs/:id/files",
+  route(async (req, res) => {
+    const session = buildSession();
+    const job = await findJob(session, req.params.id);
+    if (job.status !== "OUTPUT") {
+      res.json([]);
+      return;
+    }
+    const files = await GetJobs.getSpoolFiles(session, job.jobname, job.jobid);
+    res.json(files.map(toApiFile));
+  })
+);
+
+app.get(
+  "/api/jobs/:id/files/:fileId",
+  route(async (req, res) => {
+    const session = buildSession();
+    const job = await findJob(session, req.params.id);
+    if (job.status !== "OUTPUT") throw new HttpError(404, "Spool file not found");
+
+    const files = await GetJobs.getSpoolFiles(session, job.jobname, job.jobid);
+    const file = files.find(({ id }) => String(id) === req.params.fileId);
+    if (!file) throw new HttpError(404, "Spool file not found");
+
+    const content = await GetJobs.getSpoolContent(session, file);
+    res.json({ ...toApiFile(file), content });
+  })
+);
+
+app.delete(
+  "/api/jobs/:id",
+  route(async (req, res) => {
+    const session = buildSession();
+    const job = await findJob(session, req.params.id);
+    if (job.status === "OUTPUT") throw new HttpError(409, "Job has already finished");
+
+    await CancelJobs.cancelJob(session, job.jobname, job.jobid);
+    res.status(204).end();
+  })
+);
+
+app.get("/api/stream", handleStream);
 
 app.get("/api/health", (req, res) => {
   res.json({ ok: true });
+});
+
+app.use((req, res) => {
+  res.status(404).json({ error: "Route not found" });
+});
+
+// Reports body-parser failures (bad JSON, oversized body) as JSON instead of an HTML page.
+app.use((err, req, res, next) => {
+  res.status(err.status || 500).json({ error: err.status ? err.message : "Internal server error" });
 });
 
 app.listen(PORT, () => {
