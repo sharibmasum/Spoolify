@@ -1,6 +1,7 @@
 import StatusBadge from "./StatusBadge.jsx";
 
-export default function JobList({ jobs }) {
+// Pass onSelectJob to make rows clickable (mouse or Enter/Space).
+export default function JobList({ jobs, onSelectJob }) {
   if (!jobs || jobs.length === 0) {
     return <div className="job-list__empty">No jobs submitted yet.</div>;
   }
@@ -14,7 +15,22 @@ export default function JobList({ jobs }) {
         <span className="job-list__cell job-list__cell--status">Status</span>
       </div>
       {jobs.map((job) => (
-        <div className="job-list__row" key={job.id}>
+        <div
+          key={job.id}
+          className={"job-list__row" + (onSelectJob ? " job-list__row--clickable" : "")}
+          {...(onSelectJob && {
+            role: "button",
+            tabIndex: 0,
+            "aria-label": `View output for ${job.name} (${job.jobId})`,
+            onClick: () => onSelectJob(job),
+            onKeyDown: (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onSelectJob(job);
+              }
+            },
+          })}
+        >
           <span className="job-list__cell job-list__cell--id">{job.id}</span>
           <span className="job-list__cell job-list__cell--name">{job.name}</span>
           <span className="job-list__cell job-list__cell--owner">{job.owner}</span>

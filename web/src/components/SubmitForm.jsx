@@ -1,0 +1,62 @@
+import { useState } from "react";
+import JclEditor from "./JclEditor.jsx";
+import { submitJob } from "../api.js";
+import { JCL_TEMPLATES } from "../jclTemplates.js";
+
+export default function SubmitForm({ onSubmitted }) {
+  const [jcl, setJcl] = useState(JCL_TEMPLATES[0].jcl);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState(null);
+  const [lastJob, setLastJob] = useState(null);
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setSubmitting(true);
+    setError(null);
+    setLastJob(null);
+
+    try {
+      const job = await submitJob(jcl);
+      onSubmitted(job);
+      setLastJob(job);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      // Always re-enable the form, even when the request fails.
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <form className="submit-form" onSubmit={handleSubmit}>
+      <div className="submit-form__heading">
+        <h2 className="submit-form__title">Submit a job</h2>
+        <p className="submit-form__description">
+          Paste JCL or start from a template, then submit it to the mainframe.
+        </p>
+      </div>
+
+      <JclEditor value={jcl} onChange={setJcl} disabled={submitting} />
+
+      <div className="submit-form__footer">
+        {error && (
+          <p className="submit-form__message submit-form__message--error" role="alert">
+            {error}
+          </p>
+        )}
+        {lastJob && (
+          <p className="submit-form__message" role="status">
+            Submitted {lastJob.name} as {lastJob.jobId}.
+          </p>
+        )}
+        <button
+          type="submit"
+          className="button button--primary"
+          disabled={submitting || !jcl.trim()}
+        >
+          {submitting ? "Submitting…" : "Submit"}
+        </button>
+      </div>
+    </form>
+  );
+}
