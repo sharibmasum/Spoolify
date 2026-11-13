@@ -1,0 +1,193 @@
+import { useEffect, useState } from "react";
+import StatusBadge from "./StatusBadge.jsx";
+import { getJob, getSpoolFile, listSpoolFiles } from "../api.js";
+
+const REFRESH_INTERVAL_MS = 3000;
+
+const WAITING_TEXT = {
+  INPUT: "is waiting to run",
+  ACTIVE: "is running",
+};
+
+// Modal showing a job's return code and spool files. Jobs that haven't
+// finished yet have no files, so the viewer re-checks the job until it
+// reaches OUTPUT, then loads the file list.
+export default function OutputViewer({ job, onJobUpdate, onClose }) {
+  const finished = job.status === "OUTPUT";
+  const [files, setFiles] = useState(null); // null = not loaded yet
+  const [activeFileId, setActiveFileId] = useState(null);
+  const [contents, setContents] = useState({}); // fileId -> text
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    function handleKey(e) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [onClose]);
+
+  // Until the job finishes, refresh it so the viewer (and the list) see
+  // it reach OUTPUT.
+  useEffect(() => {
+    if (finished) return;
+    let cancelled = false;
+
+    async function refresh() {
+      try {
+        const latest = await getJob(job.id);
+        if (cancelled) return;
+        setError(null);
+        onJobUpdate(latest);
+      } catch (err) {
+        if (!cancelled) setError(err.message);
+      }
+    }
+
+    refresh();
+    const timer = setInterval(refresh, REFRESH_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [job.id, finished]);
+
+  useEffect(() => {
+    if (!finished) return;
+    let cancelled = false;
+
+    listSpoolFiles(job.id)
+      .then((list) => {
+        if (cancelled) return;
+        setError(null);
+        setFiles(list);
+        setActiveFileId(list[0]?.id ?? null);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.message);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [job.id, finished]);
+
+  // Load a file's text the first time its tab is opened.
+  useEffect(() => {
+    if (activeFileId === null || contents[activeFileId] !== undefined) return;
+    let cancelled = false;
+
+    getSpoolFile(job.id, activeFileId)
+      .then((file) => {
+        if (!cancelled) {
+          setContents((prev) => ({ ...prev, [activeFileId]: file.content }));
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.message);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [job.id, activeFileId, contents]);
+
+  let body;
+  if (error) {
+    body = (
+      <p className="output-viewer__notice output-viewer__notice--error" role="alert">
+        Couldn't load output: {error}
+      </p>
+    );
+  } else if (!finished) {
+    body = (
+      <p className="output-viewer__notice">
+        No output yet. {job.name} {WAITING_TEXT[job.status] ?? "hasn't finished"}.
+        Its output will appear here when it finishes.
+      </p>
+    );
+  } else if (files === null) {
+    body = <p className="output-viewer__notice">Loading output files…</p>;
+  } else if (files.length === 0) {
+    body = <p className="output-viewer__notice">This job has no output files.</p>;
+  } else {
+    const content = contents[activeFileId];
+    body = (
+      <div className="output-viewer__files">
+        <div className="output-viewer__tabs" role="tablist" aria-label="Spool files">
+          {files.map((file) => (
+            <button
+              key={file.id}
+              type="button"
+              role="tab"
+              aria-selected={file.id === activeFileId}
+              className={
+                "output-viewer__tab" +
+                (file.id === activeFileId ? " output-viewer__tab--active" : "")
+              }
+              title={file.procStep ? `${file.stepName}.${file.procStep}` : file.stepName}
+              onClick={() => setActiveFileId(file.id)}
+            >
+              {file.ddName}
+            </button>
+          ))}
+        </div>
+        <pre className="output-viewer__content" role="tabpanel">
+          {content ?? "Loading…"}
+        </pre>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="output-viewer__backdrop"
+      // mousedown, not click, so dragging a text selection out of the panel
+      // doesn't close it.
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        className="output-viewer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="output-viewer-title"
+      >
+        <div className="output-viewer__header">
+          <div>
+            <h2 id="output-viewer-title" className="output-viewer__title">
+              {job.name}
+            </h2>
+            <p className="output-viewer__meta">
+              {job.jobId} · {job.owner}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="button button--secondary"
+            onClick={onClose}
+            autoFocus
+          >
+            Close
+          </button>
+        </div>
+
+        <dl className="output-viewer__summary">
+          <div>
+            <dt>Status</dt>
+            <dd>
+              <StatusBadge job={job} />
+            </dd>
+          </div>
+          <div>
+            <dt>Return code</dt>
+            <dd className="output-viewer__return-code">
+              {job.returnCode ?? "Not finished yet"}
+            </dd>
+          </div>
+        </dl>
+
+        {body}
+      </div>
+    </div>
+  );
+}
