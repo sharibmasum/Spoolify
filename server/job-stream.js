@@ -1,5 +1,6 @@
 import { GetJobs } from "@zowe/zos-jobs-for-zowe-sdk";
-import { buildSession, toApiJob } from "./mainframe.js";
+import { recordStatus } from "./db.js";
+import { buildSession, HISTORY_SOURCE, toApiJob } from "./mainframe.js";
 
 const POLL_MS = 5000;
 const HEARTBEAT_MS = 15000;
@@ -21,6 +22,7 @@ function send(job) {
   for (const client of clients) {
     client.write(message);
   }
+  recordStatus(job, HISTORY_SOURCE);
 }
 
 // z/OSMF cannot push changes, so this polls only while someone is listening.
