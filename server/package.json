@@ -6,15 +6,16 @@
   "description": "Express server + Zowe client: the mainframe side of Spoolify",
   "main": "index.js",
   "scripts": {
-  "dev": "node --watch index.js",
-  "start": "node index.js",
-  "mock": "node mock-server.js",
-  "test:mainframe": "node test-mainframe-connection.js"
-},
+    "dev": "node --watch index.js",
+    "start": "node index.js",
+    "mock": "node mock-server.js",
+    "test:mainframe": "node test-mainframe-connection.js"
+  },
   "dependencies": {
     "@zowe/core-for-zowe-sdk": "^8.43.0",
     "@zowe/imperative": "^8.43.0",
     "@zowe/zos-jobs-for-zowe-sdk": "^8.43.0",
+    "better-sqlite3": "^13.2.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2"
