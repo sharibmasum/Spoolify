@@ -2,12 +2,15 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import { CancelJobs, GetJobs, SubmitJobs } from "@zowe/zos-jobs-for-zowe-sdk";
+import { recordStatus, recordSubmitted } from "./db.js";
+import { createHistoryRouter } from "./history-routes.js";
 import { handleStream, publishJob } from "./job-stream.js";
-import { buildSession, toApiFile, toApiJob } from "./mainframe.js";
+import { buildSession, HISTORY_SOURCE, toApiFile, toApiJob } from "./mainframe.js";
 
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "1mb" }));
+app.use(createHistoryRouter(HISTORY_SOURCE));
 
 const PORT = process.env.PORT || 4000;
 
@@ -121,6 +124,7 @@ app.post(
     const apiJob = toApiJob({ ...job, owner: job.owner || process.env.MAINFRAME_USER.toUpperCase() });
     publishJob(apiJob);
     res.status(201).location(`/api/jobs/${apiJob.id}`).json(apiJob);
+    recordSubmitted(apiJob, jcl, HISTORY_SOURCE);
   })
 );
 
@@ -136,19 +140,19 @@ app.get(
     }
 
     // Without an owner, z/OSMF returns the logged-in user's jobs.
-    const jobs = await GetJobs.getJobsByParameters(buildSession(), owner ? { owner } : {});
-    res.json(
-      jobs
-        .map(toApiJob)
-        .filter((job) => (!name || job.name.includes(name)) && (!status || job.status === status))
-    );
+    const jobs = (await GetJobs.getJobsByParameters(buildSession(), owner ? { owner } : {})).map(toApiJob);
+    res.json(jobs.filter((job) => (!name || job.name.includes(name)) && (!status || job.status === status)));
+    // The mainframe cannot notify us when a job ends, so any fresh look at a job updates history.
+    recordStatus(jobs, HISTORY_SOURCE);
   })
 );
 
 app.get(
   "/api/jobs/:id",
   route(async (req, res) => {
-    res.json(toApiJob(await findJob(buildSession(), req.params.id)));
+    const job = toApiJob(await findJob(buildSession(), req.params.id));
+    res.json(job);
+    recordStatus(job, HISTORY_SOURCE);
   })
 );
 
@@ -159,10 +163,11 @@ app.get(
     const job = await findJob(session, req.params.id);
     if (job.status !== "OUTPUT") {
       res.json([]);
-      return;
+    } else {
+      const files = await GetJobs.getSpoolFiles(session, job.jobname, job.jobid);
+      res.json(files.map(toApiFile));
     }
-    const files = await GetJobs.getSpoolFiles(session, job.jobname, job.jobid);
-    res.json(files.map(toApiFile));
+    recordStatus(toApiJob(job), HISTORY_SOURCE);
   })
 );
 
