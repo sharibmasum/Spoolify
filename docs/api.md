@@ -13,7 +13,8 @@ npm run mock
 Base URL: `http://localhost:4000`
 
 The mock server uses in-memory data seeded from `web/src/mockJobs.js`.
-Restarting the server resets all changes. No mainframe connection is required.
+Restarting the server resets the live job list. No mainframe connection is required.
+Job history (sections 8–10) is stored in `server/spoolify.db` and survives restarts.
 
 ## Running the real server
 
@@ -33,6 +34,10 @@ It uses the same base URL and the same responses as the mock, with these differe
   arrive up to 5 seconds late and a short-lived status may never be sent.
 - If the mainframe rejects the login, the stream sends `stream-stopped` and stops
   checking until the server restarts, so that retries cannot lock the account.
+- Job history only learns a job's new status when the server sees that job:
+  through the stream, `GET /api/jobs`, `GET /api/jobs/:id`, or
+  `GET /api/jobs/:id/files`. A job that finishes while nothing is watching keeps
+  its last known status in history until one of those requests sees it.
 
 ## Requests and responses
 
@@ -337,3 +342,123 @@ Disconnected clients are removed and their heartbeat timers are cleared.
 The stream only delivers new events; it does not replay missed events.
 Clients should fetch GET /api/jobs when connecting or reconnecting
 to obtain the current state.
+
+## Job history
+
+Every job submitted through `POST /api/jobs` is saved in a SQLite file,
+`server/spoolify.db`, which is created on first run and is gitignored.
+A row is written as soon as the job is submitted, and is updated as the job
+changes status, until it reaches `OUTPUT` with its final return code.
+
+Restarting a server does not lose history. Only jobs submitted through
+Spoolify are recorded: the mock's seed jobs and jobs submitted by other tools
+are not.
+
+The mock and real servers share the file but keep separate history: each server
+only lists, reads, and deletes its own rows. Each keeps its newest 500 rows;
+older ones are removed when a new job is submitted.
+
+History rows cannot be created or edited through the API.
+
+Limitation: if the mock restarts while a job is still running, that job's
+history row keeps its last status (`INPUT` or `ACTIVE`), because the mock no
+longer knows about the job. The real server's limitation is listed under
+"Running the real server".
+
+### History entry shape
+
+```json
+{
+  "historyId": 42,
+  "id": "HELLOJOB-JOB00015",
+  "jobId": "JOB00015",
+  "name": "HELLOJOB",
+  "owner": "SHARIB",
+  "status": "OUTPUT",
+  "returnCode": "CC 0000",
+  "submittedAt": "2026-11-14T18:02:11.482Z",
+  "finishedAt": "2026-11-14T18:02:17.519Z"
+}
+```
+
+- `historyId`: integer that identifies the history row; use this value in
+  `/api/history/:id` paths.
+- `id`, `jobId`, `name`, `owner`, `status`, `returnCode`: the shared job shape,
+  as last seen. `id` can be passed to `/api/jobs/:id` only while the server still
+  has the job, and is not unique in history: the mock reuses job numbers after
+  a restart, and JES eventually reuses job IDs.
+- `submittedAt`: UTC ISO timestamp of the submit.
+- `finishedAt`: UTC ISO timestamp of when the server saw the job reach `OUTPUT`,
+  or `null` before then.
+
+## 8. List job history
+
+`GET /api/history`
+
+Optional query parameters:
+
+- `owner`, `name`, `status`: same matching as `GET /api/jobs`.
+- `from`: only jobs submitted at or after this time.
+- `to`: only jobs submitted at or before this time.
+
+`from` and `to` accept a date (`2026-11-14`) or an ISO date-time with a time zone
+(`2026-11-14T09:30:00Z`, `2026-11-14T09:30:00-05:00`). A date means a UTC day
+and includes the whole day, so `from=2026-11-14&to=2026-11-14` returns all of
+that day's jobs.
+
+Filters combine with AND. Each parameter may appear only once.
+Unknown query parameters are rejected. Results are newest first.
+
+Example request:
+
+```http
+GET /api/history?owner=SHARIB&status=OUTPUT&from=2026-11-01&to=2026-11-14
+```
+
+Response: `200 OK`, with a JSON array of history entries (without `jcl`).
+No matches returns `[]`.
+
+Errors: `400`, including for an invalid date.
+
+## 9. Get a history entry
+
+`GET /api/history/:id`
+
+Path parameter `id`: the entry's `historyId`.
+
+Example request:
+
+```http
+GET /api/history/42
+```
+
+Response: `200 OK`, with the history entry plus `jcl`, the exact JCL that was
+submitted, so the job can be submitted again.
+
+```json
+{
+  "historyId": 42,
+  "id": "HELLOJOB-JOB00015",
+  "jobId": "JOB00015",
+  "name": "HELLOJOB",
+  "owner": "SHARIB",
+  "status": "OUTPUT",
+  "returnCode": "CC 0000",
+  "submittedAt": "2026-11-14T18:02:11.482Z",
+  "finishedAt": "2026-11-14T18:02:17.519Z",
+  "jcl": "//HELLOJOB JOB (ACCT),'HELLO'\n//STEP1 EXEC PGM=IEFBR14"
+}
+```
+
+Errors: `404`.
+
+## 10. Delete a history entry
+
+`DELETE /api/history/:id`
+
+Path parameter `id`: the entry's `historyId`. No request body.
+
+Response: `204 No Content`. This removes the history row only; it does not
+cancel or change the job.
+
+Errors: `404`.

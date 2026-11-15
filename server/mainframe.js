@@ -1,6 +1,9 @@
 import { Session, SessConstants } from "@zowe/imperative";
 
-const REQUIRED_ENV = ["MAINFRAME_HOST", "MAINFRAME_USER", "MAINFRAME_PASSWORD"];
+// Tags this server's rows in the shared job history database (see db.js).
+export const HISTORY_SOURCE = "mainframe";
+
+const REQUIRED_ENV =["MAINFRAME_HOST", "MAINFRAME_USER", "MAINFRAME_PASSWORD"];
 
 // Builds a Zowe session from server/.env. The SDK needs a real Session instance;
 // a plain object of the same fields fails once a request is made.

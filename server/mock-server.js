@@ -1,10 +1,15 @@
 import express from "express";
 import { mockJobs } from "../web/src/mockJobs.js";
+import { recordStatus, recordSubmitted } from "./db.js";
+import { createHistoryRouter } from "./history-routes.js";
+
+const HISTORY_SOURCE = "mock";
 
 const app = express();
 const port = process.env.MOCK_PORT || 4000;
 
 app.use(express.json({ limit: "1mb" }));
+app.use(createHistoryRouter(HISTORY_SOURCE));
 
 // Copy seed data so this server can change it independently.
 const jobs = new Map(mockJobs.map((job) => [job.id, { ...job }]));
@@ -47,6 +52,7 @@ function schedule(job) {
     }
 
     broadcast(job);
+    recordStatus(job, HISTORY_SOURCE);
     schedule(job);
   }, 3000);
 
@@ -190,6 +196,7 @@ app.post("/api/jobs", (req, res) => {
   schedule(job);
 
   res.location(`/api/jobs/${job.id}`).status(201).json(job);
+  recordSubmitted(job, jcl, HISTORY_SOURCE);
 });
 
 app.get("/api/jobs", (req, res) => {
@@ -254,6 +261,7 @@ app.delete("/api/jobs/:id", findJob, (req, res) => {
 
   broadcast(job);
   res.status(204).end();
+  recordStatus(job, HISTORY_SOURCE);
 });
 
 app.use((req, res) => {

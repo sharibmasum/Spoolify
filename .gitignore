@@ -21,3 +21,5 @@ build/
 
 # server secrets (mainframe login)
 server/.env
+# job history database (local state), plus its WAL side files
+server/spoolify.db*
