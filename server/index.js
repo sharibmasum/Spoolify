@@ -1,7 +1,9 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
+import cookieParser from "cookie-parser";
 import { CancelJobs, GetJobs, SubmitJobs } from "@zowe/zos-jobs-for-zowe-sdk";
+import { login, logout, me, requireAuth } from "./auth.js";
 import { recordStatus, recordSubmitted } from "./db.js";
 import { createHistoryRouter } from "./history-routes.js";
 import { handleStream, publishJob } from "./job-stream.js";
@@ -10,7 +12,13 @@ import { buildSession, HISTORY_SOURCE, toApiFile, toApiJob } from "./mainframe.j
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "1mb" }));
+app.use(cookieParser());
 app.use(createHistoryRouter(HISTORY_SOURCE));
+
+// Login only gates the routes that change things (submit, cancel); reads stay open.
+app.post("/api/login", login);
+app.post("/api/logout", logout);
+app.get("/api/me", me);
 
 const PORT = process.env.PORT || 4000;
 
@@ -110,6 +118,7 @@ const route = (handler) => async (req, res) => {
 
 app.post(
   "/api/jobs",
+  requireAuth,
   route(async (req, res) => {
     if (!req.is("application/json")) {
       throw new HttpError(415, "Content-Type must be application/json");
@@ -120,8 +129,9 @@ app.post(
     }
 
     const job = await SubmitJobs.submitJcl(buildSession(), jcl);
-    // z/OSMF leaves owner blank on submit; the submitter is the session user.
-    const apiJob = toApiJob({ ...job, owner: job.owner || process.env.MAINFRAME_USER.toUpperCase() });
+    // Every job runs under the shared mainframe account, so the owner is the
+    // logged-in Spoolify user, never a value from the request body.
+    const apiJob = toApiJob({ ...job, owner: req.username });
     publishJob(apiJob);
     res.status(201).location(`/api/jobs/${apiJob.id}`).json(apiJob);
     recordSubmitted(apiJob, jcl, HISTORY_SOURCE);
@@ -189,6 +199,7 @@ app.get(
 
 app.delete(
   "/api/jobs/:id",
+  requireAuth,
   route(async (req, res) => {
     const session = buildSession();
     const job = await findJob(session, req.params.id);
