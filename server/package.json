@@ -15,7 +15,7 @@
     "@zowe/core-for-zowe-sdk": "^8.43.0",
     "@zowe/imperative": "^8.43.0",
     "@zowe/zos-jobs-for-zowe-sdk": "^8.43.0",
-    "better-sqlite3": "^13.2.0",
+    "better-sqlite3": "^12.11.1",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2"
