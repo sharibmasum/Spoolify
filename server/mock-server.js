@@ -2,6 +2,8 @@ import express from "express";
 import { mockJobs } from "../web/src/mockJobs.js";
 import { recordStatus, recordSubmitted } from "./db.js";
 import { createHistoryRouter } from "./history-routes.js";
+import { createScheduleRouter } from "./schedule-routes.js";
+import { createScheduler } from "./scheduler.js";
 
 const HISTORY_SOURCE = "mock";
 
@@ -147,34 +149,28 @@ app.get("/api/stream", (req, res) => {
   });
 });
 
-app.post("/api/jobs", (req, res) => {
-  if (!req.is("application/json")) {
-    return res.status(415).json({
-      error: "Content-Type must be application/json",
-    });
-  }
+class SubmitError extends Error {}
 
-  const { jcl, owner = "SHARIB", mockResult = "CC 0000" } = req.body;
-
+// The one submit path: POST /api/jobs and the scheduler both call this.
+// Throws SubmitError (a 400) for bad input.
+function submitJcl({ jcl, owner = "SHARIB", mockResult = "CC 0000" }, scheduleId = null) {
   if (typeof jcl !== "string" || !jcl.trim()) {
-    return res.status(400).json({ error: "jcl must be a nonempty string" });
+    throw new SubmitError("jcl must be a nonempty string");
   }
 
   const jobStatement =
     /^\/\/([A-Z@#$][A-Z0-9@#$]{0,7})[ \t]+JOB(?:[ \t,]|$)/im.exec(jcl);
 
   if (!jobStatement) {
-    return res.status(400).json({
-      error: "jcl must contain a valid JOB statement",
-    });
+    throw new SubmitError("jcl must contain a valid JOB statement");
   }
 
   if (typeof owner !== "string" || !validName.test(owner)) {
-    return res.status(400).json({ error: "Invalid owner name" });
+    throw new SubmitError("Invalid owner name");
   }
 
   if (!allowedResults.has(mockResult)) {
-    return res.status(400).json({ error: "Invalid mockResult" });
+    throw new SubmitError("Invalid mockResult");
   }
 
   const name = jobStatement[1].toUpperCase();
@@ -194,9 +190,32 @@ app.post("/api/jobs", (req, res) => {
 
   broadcast(job);
   schedule(job);
+  recordSubmitted(job, jcl, HISTORY_SOURCE, scheduleId);
+  return job;
+}
+
+const scheduler = createScheduler({
+  source: HISTORY_SOURCE,
+  submit: async (jcl, scheduleId) => submitJcl({ jcl }, scheduleId),
+});
+app.use(createScheduleRouter(scheduler, HISTORY_SOURCE));
+
+app.post("/api/jobs", (req, res) => {
+  if (!req.is("application/json")) {
+    return res.status(415).json({
+      error: "Content-Type must be application/json",
+    });
+  }
+
+  let job;
+  try {
+    job = submitJcl(req.body);
+  } catch (error) {
+    if (!(error instanceof SubmitError)) throw error;
+    return res.status(400).json({ error: error.message });
+  }
 
   res.location(`/api/jobs/${job.id}`).status(201).json(job);
-  recordSubmitted(job, jcl, HISTORY_SOURCE);
 });
 
 app.get("/api/jobs", (req, res) => {
@@ -289,4 +308,5 @@ app.listen(port, () => {
   for (const job of jobs.values()) {
     schedule(job);
   }
+  scheduler.start();
 });

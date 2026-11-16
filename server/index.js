@@ -6,6 +6,8 @@ import { recordStatus, recordSubmitted } from "./db.js";
 import { createHistoryRouter } from "./history-routes.js";
 import { handleStream, publishJob } from "./job-stream.js";
 import { buildSession, HISTORY_SOURCE, toApiFile, toApiJob } from "./mainframe.js";
+import { createScheduleRouter } from "./schedule-routes.js";
+import { createScheduler } from "./scheduler.js";
 
 const app = express();
 app.use(cors());
@@ -108,23 +110,39 @@ const route = (handler) => async (req, res) => {
   }
 };
 
+// The one submit path: POST /api/jobs and the scheduler both call this.
+// scheduleId is set when a schedule, not a person, submitted the job.
+async function submitJcl(jcl, scheduleId = null) {
+  if (typeof jcl !== "string" || !JOB_STATEMENT.test(jcl)) {
+    throw new HttpError(400, "jcl must be a string containing a JOB statement");
+  }
+
+  const job = await SubmitJobs.submitJcl(buildSession(), jcl);
+  // z/OSMF leaves owner blank on submit; the submitter is the session user.
+  const apiJob = toApiJob({ ...job, owner: job.owner || process.env.MAINFRAME_USER.toUpperCase() });
+  publishJob(apiJob);
+  recordSubmitted(apiJob, jcl, HISTORY_SOURCE, scheduleId);
+  return apiJob;
+}
+
+const scheduler = createScheduler({
+  source: HISTORY_SOURCE,
+  // Fired schedules fail the same way a manual submit does, with the same message.
+  submit: (jcl, scheduleId) =>
+    submitJcl(jcl, scheduleId).catch((err) => {
+      throw toHttpError(err);
+    }),
+});
+app.use(createScheduleRouter(scheduler, HISTORY_SOURCE));
+
 app.post(
   "/api/jobs",
   route(async (req, res) => {
     if (!req.is("application/json")) {
       throw new HttpError(415, "Content-Type must be application/json");
     }
-    const { jcl } = req.body;
-    if (typeof jcl !== "string" || !JOB_STATEMENT.test(jcl)) {
-      throw new HttpError(400, "jcl must be a string containing a JOB statement");
-    }
-
-    const job = await SubmitJobs.submitJcl(buildSession(), jcl);
-    // z/OSMF leaves owner blank on submit; the submitter is the session user.
-    const apiJob = toApiJob({ ...job, owner: job.owner || process.env.MAINFRAME_USER.toUpperCase() });
-    publishJob(apiJob);
+    const apiJob = await submitJcl(req.body.jcl);
     res.status(201).location(`/api/jobs/${apiJob.id}`).json(apiJob);
-    recordSubmitted(apiJob, jcl, HISTORY_SOURCE);
   })
 );
 
@@ -216,4 +234,5 @@ app.use((err, req, res, next) => {
 
 app.listen(PORT, () => {
   console.log(`Spoolify server listening on port ${PORT}`);
+  scheduler.start();
 });
