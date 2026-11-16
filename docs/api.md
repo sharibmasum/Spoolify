@@ -26,7 +26,11 @@ npm run dev
 
 It uses the same base URL and the same responses as the mock, with these differences:
 
-- `POST /api/jobs` ignores `owner` and `mockResult`. The owner is the logged-in user.
+- `POST /api/jobs` and `DELETE /api/jobs/:id` require a logged-in session
+  (see "Login" below) and return `401` without one. All `GET` routes stay open.
+- `POST /api/jobs` ignores `owner` and `mockResult`. The owner is the logged-in
+  Spoolify user. `GET /api/jobs` still reports the mainframe account as the owner,
+  because every job runs under that one account; history keeps the Spoolify user.
 - `GET /api/jobs` without `owner` returns only the logged-in user's jobs.
 - `:id` can also be a bare job ID such as `JOB00015`.
 - Job objects also include `jobName`, which has the same value as `name`.
@@ -82,7 +86,8 @@ Errors use this shape:
 Common status codes:
 
 - `400 Bad Request`: invalid JSON, request fields, or query parameters.
-- `401 Unauthorized`: real server only; the mainframe rejected the login in `server/.env`.
+- `401 Unauthorized`: real server only; not logged in (or wrong username or
+  password on `POST /api/login`), or the mainframe rejected the login in `server/.env`.
 - `404 Not Found`: unknown job, spool file, or route.
 - `409 Conflict`: the job has already finished, so it cannot be canceled.
 - `413 Payload Too Large`: request body exceeds 1 MiB.
@@ -129,7 +134,7 @@ Response: `201 Created`, with a Location header pointing to the job.
 }
 ```
 
-Errors: `400`, `413`, `415`.
+Errors: `400`, `413`, `415`, and `401` on the real server when not logged in.
 
 ## 2. List jobs
 
@@ -288,7 +293,8 @@ The job and its spool files stay available, and the job ends with status
 The mock cancels immediately. On the real server the job can take a moment
 to stop, so clients should keep watching it until it reaches `OUTPUT`.
 
-Errors: `404`, or `409` if the job has already finished.
+Errors: `404`, `409` if the job has already finished, and `401` on the real
+server when not logged in.
 
 ## 7. Subscribe to job changes
 
@@ -463,6 +469,72 @@ cancel or change the job.
 
 Errors: `404`.
 
+## Login
+
+Real server only; the mock has no login. Logging in sets an HTTP-only cookie,
+`spoolify_session`, which the browser then sends with every request. It is
+required for `POST /api/jobs` and `DELETE /api/jobs/:id`.
+
+Sessions last 24 hours and are kept in memory, so restarting the server logs
+everyone out. Users are stored in `server/spoolify.db` and survive restarts.
+
+There is no signup. To create a user, or reset a user's password, run this from
+the `server` directory and type the password when asked:
+
+```sh
+npm run seed-user -- <username>
+```
+
+Usernames follow the same rules as job owners (1–8 characters) and are not case
+sensitive; they are stored and returned in uppercase. Passwords need at least
+8 characters.
+
+## 11. Log in
+
+`POST /api/login`
+
+Body:
+
+```json
+{
+  "username": "rushd",
+  "password": "your-password"
+}
+```
+
+Response: `200 OK`, with a `Set-Cookie` header for `spoolify_session`.
+
+```json
+{
+  "username": "RUSHD"
+}
+```
+
+Errors: `401` for a wrong username or password. The message is the same for
+both, and no cookie is set.
+
+## 12. Log out
+
+`POST /api/logout`
+
+No request body. Ends the session and clears the cookie.
+
+Response: `204 No Content`. Logging out without a session also returns `204`.
+
+## 13. Get the logged-in user
+
+`GET /api/me`
+
+Response: `200 OK`.
+
+```json
+{
+  "username": "RUSHD"
+}
+```
+
+Errors: `401` if not logged in or the session has expired.
+
 ## Schedules
 
 Both servers can submit saved JCL on their own: once at a set time (`runAt`)
@@ -471,7 +543,13 @@ SQLite file as job history, so they survive a restart. Like history, the mock
 and the real server each see only their own schedules.
 
 Each fire goes through the same submit path as `POST /api/jobs` and is recorded
-in job history. If the submit fails (for example, `server/.env` is missing or
+in job history.
+
+On the real server, creating, pausing/resuming and deleting a schedule require
+a login (see Login), like submitting a job; without one they return `401`.
+The user who creates a schedule becomes its `owner` and the owner of every job
+it submits. Listing schedules stays open. The mock has no login, so its
+schedules have `owner: null` and their jobs get the mock's default owner. If the submit fails (for example, `server/.env` is missing or
 the mainframe rejects the login), the error is logged by the server and stored
 in the schedule's `lastError`. The schedule stays armed.
 
@@ -489,6 +567,7 @@ down fires once, as soon as the server starts.
 ```json
 {
   "id": 3,
+  "owner": "SHARIB",
   "name": "NIGHTLY",
   "jcl": "//NIGHTLY JOB (ACCT)\n//S1 EXEC PGM=IEFBR14",
   "cron": "0 2 * * *",
@@ -503,6 +582,7 @@ down fires once, as soon as the server starts.
 }
 ```
 
+- `owner`: the logged-in user who created the schedule; `null` on the mock.
 - Exactly one of `cron` and `runAt` is set.
 - `nextRunAt`: `null` while paused, and after a one-off has fired.
 - `lastJobId`: API `id` of the job most recently submitted by this schedule.
@@ -510,7 +590,7 @@ down fires once, as soon as the server starts.
   successful one.
 - All times are UTC ISO timestamps.
 
-## 11. Create a schedule
+## 14. Create a schedule
 
 `POST /api/schedules` with `Content-Type: application/json`.
 
@@ -533,12 +613,12 @@ Send exactly one of `cron` and `runAt`.
 Response: `201 Created`, with the schedule and a `Location` header.
 Invalid input returns `400`.
 
-## 12. List schedules
+## 15. List schedules
 
 `GET /api/schedules` returns `200 OK` with all schedules, oldest first.
 `GET /api/schedules/:id` returns one schedule, or `404`.
 
-## 13. Pause or resume a schedule
+## 16. Pause or resume a schedule
 
 `PATCH /api/schedules/:id` with `{ "enabled": false }` or `{ "enabled": true }`.
 
@@ -548,14 +628,14 @@ schedule instead.
 
 Response: `200 OK`, with the updated schedule.
 
-## 14. Delete a schedule
+## 17. Delete a schedule
 
 `DELETE /api/schedules/:id` stops the schedule and removes it permanently.
 Jobs it already submitted stay in job history.
 
 Response: `204 No Content`, or `404`.
 
-## 15. List a schedule's jobs
+## 18. List a schedule's jobs
 
 `GET /api/schedules/:id/history` returns `200 OK` with the history entries of
 the jobs this schedule submitted, newest first, or `404`.

@@ -32,6 +32,7 @@ export class ScheduleError extends Error {
 function toApiSchedule(row) {
   return {
     id: row.id,
+    owner: row.owner,
     name: row.name,
     jcl: row.jcl,
     cron: row.cron_expression,
@@ -55,7 +56,8 @@ export function cronError(expression) {
 }
 
 // source: "mock" or "mainframe", matching job history.
-// submit(jcl, scheduleId): the same submit path POST /api/jobs uses; resolves to the API job.
+// submit(jcl, { scheduleId, owner }): the same submit path POST /api/jobs uses;
+// resolves to the API job. owner is null on the mock, which has no login.
 export function createScheduler({ source, submit }) {
   const armed = new Map(); // schedule id -> { stop() }
 
@@ -66,7 +68,7 @@ export function createScheduler({ source, submit }) {
     else done.next_run_at = task.getNextRun()?.toISOString() ?? null;
 
     try {
-      const job = await submit(row.jcl, row.id);
+      const job = await submit(row.jcl, { scheduleId: row.id, owner: row.owner });
       Object.assign(done, { last_job_id: job.id, last_error: null });
       console.log(`Schedule ${row.id} (${row.name}) submitted ${job.id}`);
     } catch (err) {
@@ -120,7 +122,7 @@ export function createScheduler({ source, submit }) {
       console.log(`Scheduler armed ${rows.length} schedule(s) (time zone ${TIMEZONE})`);
     },
 
-    // input is validated by the router: { name, jcl, cron } or { name, jcl, runAt }.
+    // input is validated by the router: { owner, name, jcl, cron } or { owner, name, jcl, runAt }.
     create(input) {
       const row = insertSchedule(input, source);
       arm(row);

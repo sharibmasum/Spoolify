@@ -196,7 +196,8 @@ function submitJcl({ jcl, owner = "SHARIB", mockResult = "CC 0000" }, scheduleId
 
 const scheduler = createScheduler({
   source: HISTORY_SOURCE,
-  submit: async (jcl, scheduleId) => submitJcl({ jcl }, scheduleId),
+  // The mock has no login, so scheduled jobs get the same default owner as a manual submit.
+  submit: async (jcl, { scheduleId }) => submitJcl({ jcl }, scheduleId),
 });
 app.use(createScheduleRouter(scheduler, HISTORY_SOURCE));
 

@@ -58,14 +58,17 @@ function requireJson(req) {
 }
 
 // Mounted by both servers; each passes its own scheduler (see scheduler.js).
-export function createScheduleRouter(scheduler, source) {
+// requireAuth gates the routes that change things and sets req.username, the
+// schedule's owner. The mock has no login, so it passes none.
+export function createScheduleRouter(scheduler, source, requireAuth = (req, res, next) => next()) {
   const router = express.Router();
 
   router.post(
     "/api/schedules",
+    requireAuth,
     route((req, res) => {
       requireJson(req);
-      const schedule = scheduler.create(parseCreate(req.body));
+      const schedule = scheduler.create({ ...parseCreate(req.body), owner: req.username ?? null });
       res.status(201).location(`/api/schedules/${schedule.id}`).json(schedule);
     })
   );
@@ -92,6 +95,7 @@ export function createScheduleRouter(scheduler, source) {
 
   router.patch(
     "/api/schedules/:id",
+    requireAuth,
     route((req, res) => {
       requireJson(req);
       const id = parseId(req);
@@ -105,6 +109,7 @@ export function createScheduleRouter(scheduler, source) {
 
   router.delete(
     "/api/schedules/:id",
+    requireAuth,
     route((req, res) => {
       scheduler.remove(parseId(req));
       res.status(204).end();

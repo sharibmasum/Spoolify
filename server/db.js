@@ -34,13 +34,24 @@ const MIGRATIONS = [
    CREATE INDEX job_history_api_id ON job_history (api_id);
    CREATE INDEX job_history_source_submitted ON job_history (source, submitted_at);`,
 
-  // 2: schedules (SPOOL-6). Exactly one of cron_expression (repeats) and run_at
+  // 2: login users. username is stored uppercase, like job owners, since it
+  // becomes the owner of the jobs that user submits.
+  `CREATE TABLE users (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     username TEXT NOT NULL UNIQUE,
+     password_hash TEXT NOT NULL,
+     created_at TEXT NOT NULL
+   );`,
+
+  // 3: schedules (SPOOL-6). Exactly one of cron_expression (repeats) and run_at
   // (fires once) is set. Times are UTC ISO strings; cron expressions run in the
   // server's local time zone. job_history.schedule_id links a fired job back to
-  // the schedule that submitted it.
+  // the schedule that submitted it. owner is the user who created the schedule
+  // and becomes the owner of the jobs it submits (null on the mock, which has no login).
   `CREATE TABLE schedules (
      id INTEGER PRIMARY KEY AUTOINCREMENT,
      source TEXT NOT NULL,
+     owner TEXT,
      name TEXT NOT NULL,
      jcl TEXT NOT NULL,
      cron_expression TEXT,
@@ -184,12 +195,12 @@ export function listHistoryForSchedule(scheduleId, source) {
 // ---- Schedules (SPOOL-6). Rows are returned as stored; scheduler.js shapes them for the API.
 
 const insertScheduleStmt = db.prepare(
-  `INSERT INTO schedules (source, name, jcl, cron_expression, run_at, enabled, created_at)
-   VALUES (@source, @name, @jcl, @cron, @runAt, 1, @now)`
+  `INSERT INTO schedules (source, owner, name, jcl, cron_expression, run_at, enabled, created_at)
+   VALUES (@source, @owner, @name, @jcl, @cron, @runAt, 1, @now)`
 );
 
-export function insertSchedule({ name, jcl, cron = null, runAt = null }, source) {
-  const { lastInsertRowid } = insertScheduleStmt.run({ source, name, jcl, cron, runAt, now: now() });
+export function insertSchedule({ owner = null, name, jcl, cron = null, runAt = null }, source) {
+  const { lastInsertRowid } = insertScheduleStmt.run({ source, owner, name, jcl, cron, runAt, now: now() });
   return getSchedule(Number(lastInsertRowid), source);
 }
 
@@ -219,4 +230,23 @@ export function updateSchedule(id, fields) {
 
 export function deleteSchedule(id, source) {
   return db.prepare("DELETE FROM schedules WHERE id = ? AND source = ?").run(id, source).changes > 0;
+}
+
+const selectUser = db.prepare("SELECT * FROM users WHERE username = ?");
+// Seeding an existing username resets its password instead of failing.
+const upsertUser = db.prepare(
+  `INSERT INTO users (username, password_hash, created_at) VALUES (@username, @passwordHash, @now)
+   ON CONFLICT (username) DO UPDATE SET password_hash = excluded.password_hash`
+);
+
+// username must already be normalized (uppercase); see auth.js.
+export function findUserByUsername(username) {
+  return selectUser.get(username) ?? null;
+}
+
+// Returns true if the user was created, false if an existing one was updated.
+export function saveUser(username, passwordHash) {
+  const existed = selectUser.get(username) !== undefined;
+  upsertUser.run({ username, passwordHash, now: now() });
+  return !existed;
 }

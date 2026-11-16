@@ -1,7 +1,9 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
+import cookieParser from "cookie-parser";
 import { CancelJobs, GetJobs, SubmitJobs } from "@zowe/zos-jobs-for-zowe-sdk";
+import { login, logout, me, requireAuth } from "./auth.js";
 import { recordStatus, recordSubmitted } from "./db.js";
 import { createHistoryRouter } from "./history-routes.js";
 import { handleStream, publishJob } from "./job-stream.js";
@@ -12,7 +14,13 @@ import { createScheduler } from "./scheduler.js";
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "1mb" }));
+app.use(cookieParser());
 app.use(createHistoryRouter(HISTORY_SOURCE));
+
+// Login only gates the routes that change things (submit, cancel); reads stay open.
+app.post("/api/login", login);
+app.post("/api/logout", logout);
+app.get("/api/me", me);
 
 const PORT = process.env.PORT || 4000;
 
@@ -111,15 +119,17 @@ const route = (handler) => async (req, res) => {
 };
 
 // The one submit path: POST /api/jobs and the scheduler both call this.
-// scheduleId is set when a schedule, not a person, submitted the job.
-async function submitJcl(jcl, scheduleId = null) {
+// owner is the Spoolify user the job is for: the logged-in user, or the user who
+// created the schedule. scheduleId is set when a schedule submitted the job.
+async function submitJcl(jcl, { owner, scheduleId = null }) {
   if (typeof jcl !== "string" || !JOB_STATEMENT.test(jcl)) {
     throw new HttpError(400, "jcl must be a string containing a JOB statement");
   }
 
   const job = await SubmitJobs.submitJcl(buildSession(), jcl);
-  // z/OSMF leaves owner blank on submit; the submitter is the session user.
-  const apiJob = toApiJob({ ...job, owner: job.owner || process.env.MAINFRAME_USER.toUpperCase() });
+  // Every job runs under the shared mainframe account, so the owner is the
+  // Spoolify user, never a value from the request body.
+  const apiJob = toApiJob({ ...job, owner });
   publishJob(apiJob);
   recordSubmitted(apiJob, jcl, HISTORY_SOURCE, scheduleId);
   return apiJob;
@@ -128,20 +138,22 @@ async function submitJcl(jcl, scheduleId = null) {
 const scheduler = createScheduler({
   source: HISTORY_SOURCE,
   // Fired schedules fail the same way a manual submit does, with the same message.
-  submit: (jcl, scheduleId) =>
-    submitJcl(jcl, scheduleId).catch((err) => {
+  submit: (jcl, options) =>
+    submitJcl(jcl, options).catch((err) => {
       throw toHttpError(err);
     }),
 });
-app.use(createScheduleRouter(scheduler, HISTORY_SOURCE));
+// Creating, pausing and deleting schedules needs a login, like submitting a job.
+app.use(createScheduleRouter(scheduler, HISTORY_SOURCE, requireAuth));
 
 app.post(
   "/api/jobs",
+  requireAuth,
   route(async (req, res) => {
     if (!req.is("application/json")) {
       throw new HttpError(415, "Content-Type must be application/json");
     }
-    const apiJob = await submitJcl(req.body.jcl);
+    const apiJob = await submitJcl(req.body.jcl, { owner: req.username });
     res.status(201).location(`/api/jobs/${apiJob.id}`).json(apiJob);
   })
 );
@@ -207,6 +219,7 @@ app.get(
 
 app.delete(
   "/api/jobs/:id",
+  requireAuth,
   route(async (req, res) => {
     const session = buildSession();
     const job = await findJob(session, req.params.id);
