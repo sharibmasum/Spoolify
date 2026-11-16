@@ -17,7 +17,7 @@
     "@zowe/imperative": "^8.43.0",
     "@zowe/zos-jobs-for-zowe-sdk": "^8.43.0",
     "bcryptjs": "^3.0.3",
-    "better-sqlite3": "^13.2.0",
+    "better-sqlite3": "^12.11.1",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
