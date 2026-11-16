@@ -462,3 +462,100 @@ Response: `204 No Content`. This removes the history row only; it does not
 cancel or change the job.
 
 Errors: `404`.
+
+## Schedules
+
+Both servers can submit saved JCL on their own: once at a set time (`runAt`)
+or repeatedly on a cron timetable (`cron`). Schedules are stored in the same
+SQLite file as job history, so they survive a restart. Like history, the mock
+and the real server each see only their own schedules.
+
+Each fire goes through the same submit path as `POST /api/jobs` and is recorded
+in job history. If the submit fails (for example, `server/.env` is missing or
+the mainframe rejects the login), the error is logged by the server and stored
+in the schedule's `lastError`. The schedule stays armed.
+
+**Time zone:** cron expressions run in the server's local time zone, reported
+in each schedule's `timezone` field. Users cannot pick another zone. `runAt` is
+an absolute instant, so time zones do not affect it.
+
+**After a restart:** every enabled schedule is armed again. A recurring
+schedule does not catch up on runs it missed while the server was down. It
+waits for its next time. A one-off whose `runAt` passed while the server was
+down fires once, as soon as the server starts.
+
+### Schedule shape
+
+```json
+{
+  "id": 3,
+  "name": "NIGHTLY",
+  "jcl": "//NIGHTLY JOB (ACCT)\n//S1 EXEC PGM=IEFBR14",
+  "cron": "0 2 * * *",
+  "runAt": null,
+  "enabled": true,
+  "timezone": "America/Toronto",
+  "createdAt": "2026-11-16T23:41:47.357Z",
+  "lastRunAt": "2026-11-16T07:00:00.004Z",
+  "nextRunAt": "2026-11-17T07:00:00.000Z",
+  "lastJobId": "NIGHTLY-JOB00021",
+  "lastError": null
+}
+```
+
+- Exactly one of `cron` and `runAt` is set.
+- `nextRunAt`: `null` while paused, and after a one-off has fired.
+- `lastJobId`: API `id` of the job most recently submitted by this schedule.
+- `lastError`: message from the most recent failed fire, cleared by the next
+  successful one.
+- All times are UTC ISO timestamps.
+
+## 11. Create a schedule
+
+`POST /api/schedules` with `Content-Type: application/json`.
+
+```json
+{ "name": "Nightly cleanup", "jcl": "//NIGHTLY JOB ...", "cron": "0 2 * * *" }
+```
+
+```json
+{ "jcl": "//NIGHTLY JOB ...", "runAt": "2026-11-17T09:30:00-05:00" }
+```
+
+- `jcl` (required): must contain a JOB statement.
+- `cron`: standard 5-field cron expression (minute, hour, day of month,
+  month, day of week). A seconds field is not accepted.
+- `runAt`: ISO date-time with a time zone, in the future.
+- `name` (optional): up to 100 characters. Defaults to the JCL job name.
+
+Send exactly one of `cron` and `runAt`.
+
+Response: `201 Created`, with the schedule and a `Location` header.
+Invalid input returns `400`.
+
+## 12. List schedules
+
+`GET /api/schedules` returns `200 OK` with all schedules, oldest first.
+`GET /api/schedules/:id` returns one schedule, or `404`.
+
+## 13. Pause or resume a schedule
+
+`PATCH /api/schedules/:id` with `{ "enabled": false }` or `{ "enabled": true }`.
+
+Pausing stops the schedule immediately. Resuming re-arms it from its next
+time. Resuming a one-off whose `runAt` has passed returns `409`; create a new
+schedule instead.
+
+Response: `200 OK`, with the updated schedule.
+
+## 14. Delete a schedule
+
+`DELETE /api/schedules/:id` stops the schedule and removes it permanently.
+Jobs it already submitted stay in job history.
+
+Response: `204 No Content`, or `404`.
+
+## 15. List a schedule's jobs
+
+`GET /api/schedules/:id/history` returns `200 OK` with the history entries of
+the jobs this schedule submitted, newest first, or `404`.
