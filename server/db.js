@@ -33,6 +33,15 @@ const MIGRATIONS = [
    );
    CREATE INDEX job_history_api_id ON job_history (api_id);
    CREATE INDEX job_history_source_submitted ON job_history (source, submitted_at);`,
+
+  // 2: login users. username is stored uppercase, like job owners, since it
+  // becomes the owner of the jobs that user submits.
+  `CREATE TABLE users (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     username TEXT NOT NULL UNIQUE,
+     password_hash TEXT NOT NULL,
+     created_at TEXT NOT NULL
+   );`,
 ];
 
 db.transaction(() => {
@@ -146,4 +155,23 @@ export function getHistory(id, source) {
 
 export function deleteHistory(id, source) {
   return deleteOne.run(id, source).changes > 0;
+}
+
+const selectUser = db.prepare("SELECT * FROM users WHERE username = ?");
+// Seeding an existing username resets its password instead of failing.
+const upsertUser = db.prepare(
+  `INSERT INTO users (username, password_hash, created_at) VALUES (@username, @passwordHash, @now)
+   ON CONFLICT (username) DO UPDATE SET password_hash = excluded.password_hash`
+);
+
+// username must already be normalized (uppercase); see auth.js.
+export function findUserByUsername(username) {
+  return selectUser.get(username) ?? null;
+}
+
+// Returns true if the user was created, false if an existing one was updated.
+export function saveUser(username, passwordHash) {
+  const existed = selectUser.get(username) !== undefined;
+  upsertUser.run({ username, passwordHash, now: now() });
+  return !existed;
 }
