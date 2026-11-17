@@ -3,12 +3,14 @@ import PageShell from "./components/PageShell.jsx";
 import JobList from "./components/JobList.jsx";
 import SubmitForm from "./components/SubmitForm.jsx";
 import OutputViewer from "./components/OutputViewer.jsx";
+import FilterBar, { EMPTY_FILTERS, matchesFilters } from "./components/FilterBar.jsx";
 import { useJobStream } from "./useJobStream.js";
 
 export default function App() {
   // null = not loaded from the server yet (so we never flash fake jobs).
   const [jobs, setJobs] = useState(null);
   const [selectedJobId, setSelectedJobId] = useState(null);
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
 
   // Match on id (never array index): update the job in place, or add it
   // to the top if it's new. Shared by the SSE stream and the submit form.
@@ -32,8 +34,16 @@ export default function App() {
 
   let jobListContent;
   if (jobs) {
+    const visibleJobs = jobs.filter((job) => matchesFilters(job, filters));
     jobListContent = (
-      <JobList jobs={jobs} onSelectJob={(job) => setSelectedJobId(job.id)} />
+      <>
+        <FilterBar filters={filters} onChange={setFilters} />
+        {jobs.length > 0 && visibleJobs.length === 0 ? (
+          <div className="job-list__empty">No jobs match these filters.</div>
+        ) : (
+          <JobList jobs={visibleJobs} onSelectJob={(job) => setSelectedJobId(job.id)} />
+        )}
+      </>
     );
   } else if (mode === "polling") {
     jobListContent = <div className="job-list__empty">Can't reach the server. Retrying…</div>;
