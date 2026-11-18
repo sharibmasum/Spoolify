@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import StatusBadge from "./StatusBadge.jsx";
-import { getJob, getSpoolFile, listSpoolFiles } from "../api.js";
+import { cancelJob, getJob, getSpoolFile, listSpoolFiles } from "../api.js";
 
 const REFRESH_INTERVAL_MS = 3000;
 
@@ -18,6 +18,23 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
   const [activeFileId, setActiveFileId] = useState(null);
   const [contents, setContents] = useState({}); // fileId -> text
   const [error, setError] = useState(null);
+  const [canceling, setCanceling] = useState(false);
+  const [cancelError, setCancelError] = useState(null);
+
+  async function handleCancel() {
+    if (!window.confirm("Cancel this job?")) return;
+
+    setCancelError(null);
+    setCanceling(true);
+
+    try {
+      await cancelJob(job.id);
+      // The next job update will hide the button when the job reaches OUTPUT.
+    } catch (err) {
+      setCancelError(err.message);
+      setCanceling(false);
+    }
+  }
 
   useEffect(() => {
     function handleKey(e) {
@@ -161,14 +178,27 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
               {job.jobId} · {job.owner}
             </p>
           </div>
-          <button
-            type="button"
-            className="button button--secondary"
-            onClick={onClose}
-            autoFocus
-          >
-            Close
-          </button>
+          <div>
+            {!finished && (
+              <button
+                type="button"
+                className="button button--secondary"
+                onClick={handleCancel}
+                disabled={canceling}
+                style={{ marginRight: "8px" }}
+              >
+                {canceling ? "Canceling…" : "Cancel job"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="button button--secondary"
+              onClick={onClose}
+              autoFocus
+            >
+              Close
+            </button>
+          </div>
         </div>
 
         <dl className="output-viewer__summary">
@@ -185,6 +215,12 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
             </dd>
           </div>
         </dl>
+
+        {cancelError && (
+          <p className="output-viewer__notice output-viewer__notice--error" role="alert">
+            {cancelError}
+          </p>
+        )}
 
         {body}
       </div>

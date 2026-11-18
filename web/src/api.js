@@ -15,6 +15,7 @@ async function request(path, options) {
     throw new Error("Can't reach the server.");
   }
 
+  if (res.status === 204) return null;
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     // The API returns errors as { "error": "..." }.
@@ -37,6 +38,10 @@ export function submitJob(jcl) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jcl }),
   });
+}
+
+export function cancelJob(id) {
+  return request(jobPath(id), { method: "DELETE" });
 }
 
 export function getJob(id) {
