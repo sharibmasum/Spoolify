@@ -3,8 +3,11 @@ import JclEditor from "./JclEditor.jsx";
 import { submitJob } from "../api.js";
 import { JCL_TEMPLATES } from "../jclTemplates.js";
 
-export default function SubmitForm({ onSubmitted }) {
-  const [jcl, setJcl] = useState(JCL_TEMPLATES[0].jcl);
+// initialJcl / initialNote: optional starting JCL and a note to show with
+// it (used by History's "Re-run"). Give the form a new `key` to load new ones.
+export default function SubmitForm({ onSubmitted, initialJcl, initialNote }) {
+  const [jcl, setJcl] = useState(initialJcl ?? JCL_TEMPLATES[0].jcl);
+  const [note, setNote] = useState(initialNote ?? null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [lastJob, setLastJob] = useState(null);
@@ -14,6 +17,7 @@ export default function SubmitForm({ onSubmitted }) {
     setSubmitting(true);
     setError(null);
     setLastJob(null);
+    setNote(null);
 
     try {
       const job = await submitJob(jcl);
@@ -42,6 +46,11 @@ export default function SubmitForm({ onSubmitted }) {
         {error && (
           <p className="submit-form__message submit-form__message--error" role="alert">
             {error}
+          </p>
+        )}
+        {note && !error && !lastJob && (
+          <p className="submit-form__message" role="status">
+            {note}
           </p>
         )}
         {lastJob && (

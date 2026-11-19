@@ -1,25 +1,38 @@
-const NAV_ITEMS = ["Jobs", "Queues", "Logs"];
+const NAV_ITEMS = ["Jobs", "History", "Queues", "Logs"];
 
-export default function Header({ user, onLogout, loggingOut }) {
+export default function Header({
+  activePage = "Jobs",
+  onNavigate,
+  user,
+  onLogout,
+  loggingOut,
+}) {
   return (
     <header className="app-header">
       <div className="app-header__brand">
         <span className="app-header__mark">SP</span>
         <span className="app-header__title">Spoolify</span>
       </div>
+
       <nav className="app-header__nav">
-        {NAV_ITEMS.map((item, i) => (
+        {NAV_ITEMS.map((item) => (
           <a
             key={item}
             href="#"
             className={
-              "app-header__link" + (i === 0 ? " app-header__link--active" : "")
+              "app-header__link" + (item === activePage ? " app-header__link--active" : "")
             }
+            aria-current={item === activePage ? "page" : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate?.(item);
+            }}
           >
             {item}
           </a>
         ))}
       </nav>
+
       {user && (
         <div className="app-header__account">
           <span>Signed in as <strong>{user.username}</strong></span>

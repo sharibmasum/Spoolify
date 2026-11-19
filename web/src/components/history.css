@@ -1,0 +1,64 @@
+/* History page (SPOOL-10). Rows reuse .job-list styles from shell.css and
+   add Submitted / Finished / Re-run columns. */
+.job-list__row.history-list__row {
+  grid-template-columns: 110px minmax(90px, 1fr) 90px 170px 150px 150px 84px;
+  gap: var(--space-3);
+}
+
+.history-list__cell--time {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.history-list__cell--actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.history-list__rerun {
+  padding: var(--space-1) var(--space-3);
+}
+
+.history-filter__date {
+  width: 150px;
+}
+
+.history-message {
+  margin: 0 0 var(--space-3) 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.history-message--error {
+  color: var(--status-output-fail);
+}
+
+.history-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.history-pager__info {
+  margin-right: auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* On narrow screens, scroll the table sideways instead of squashing it. */
+.job-list.history-list {
+  overflow-x: auto;
+}
+
+.job-list__row.history-list__row {
+  min-width: 920px;
+}
+
+/* shell.css hides the owner column on small screens; History scrolls
+   sideways instead, so keep every column. */
+.history-list__row .job-list__cell--owner {
+  display: block;
+}

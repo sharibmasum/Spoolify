@@ -6,7 +6,10 @@ import JobList from "./components/JobList.jsx";
 import SubmitForm from "./components/SubmitForm.jsx";
 import OutputViewer from "./components/OutputViewer.jsx";
 import FilterBar, { EMPTY_FILTERS, matchesFilters } from "./components/FilterBar.jsx";
+import History from "./History.jsx";
 import { useJobStream } from "./useJobStream.js";
+
+const PAGES = ["Jobs", "History"];
 
 export default function App() {
   const [user, setUser] = useState(undefined);
@@ -64,30 +67,42 @@ export default function App() {
 }
 
 function Dashboard({ user, onLogout, loggingOut, sessionError }) {
-  // null = not loaded from the server yet (so we never flash fake jobs).
   const [jobs, setJobs] = useState(null);
   const [selectedJobId, setSelectedJobId] = useState(null);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [page, setPage] = useState("Jobs");
+  const [rerun, setRerun] = useState(null);
 
-  // Match on id (never array index): update the job in place, or add it
-  // to the top if it's new. Shared by the SSE stream and the submit form.
+  function navigate(item) {
+    if (PAGES.includes(item)) setPage(item);
+  }
+
+  function handleRerun(jcl, entry) {
+    setRerun((prev) => ({
+      jcl,
+      note: `Loaded the JCL from ${entry.name} (${entry.jobId}). Check it, then Submit.`,
+      n: (prev?.n ?? 0) + 1,
+    }));
+    setPage("Jobs");
+    window.scrollTo(0, 0);
+  }
+
   function upsertJob(updated) {
     setJobs((prev) => {
       const list = prev ?? [];
-      return list.some((j) => j.id === updated.id)
-        ? list.map((j) => (j.id === updated.id ? { ...j, ...updated } : j))
+      return list.some((job) => job.id === updated.id)
+        ? list.map((job) => (job.id === updated.id ? { ...job, ...updated } : job))
         : [updated, ...list];
     });
   }
 
   const mode = useJobStream({
     onJob: upsertJob,
-    onDelete: ({ id }) => setJobs((prev) => prev && prev.filter((j) => j.id !== id)),
+    onDelete: ({ id }) => setJobs((prev) => prev && prev.filter((job) => job.id !== id)),
     onSnapshot: (list) => setJobs(list),
   });
 
-  // Look the job up by id so the viewer always sees its latest status.
-  const selectedJob = jobs?.find((j) => j.id === selectedJobId);
+  const selectedJob = jobs?.find((job) => job.id === selectedJobId);
 
   let jobListContent;
   if (jobs) {
@@ -108,30 +123,52 @@ function Dashboard({ user, onLogout, loggingOut, sessionError }) {
     jobListContent = <div className="job-list__empty">Loading jobs…</div>;
   }
 
+  // Keep Jobs mounted so switching to History preserves the submit form.
   return (
-    <PageShell
-      title="Jobs"
-      description="Jobs submitted to the mainframe, newest first."
-      user={user}
-      onLogout={onLogout}
-      loggingOut={loggingOut}
-    >
+    <>
       {sessionError && (
         <p className="submit-form__message submit-form__message--error" role="alert">
           {sessionError}
         </p>
       )}
-      <SubmitForm onSubmitted={upsertJob} />
-      {jobListContent}
-      {selectedJob && (
-        <OutputViewer
-          // A new key per job resets the viewer's loaded files.
-          key={selectedJob.id}
-          job={selectedJob}
-          onJobUpdate={upsertJob}
-          onClose={() => setSelectedJobId(null)}
+
+      <div hidden={page !== "Jobs"}>
+        <PageShell
+          title="Jobs"
+          description="Jobs submitted to the mainframe, newest first."
+          activePage="Jobs"
+          onNavigate={navigate}
+          user={user}
+          onLogout={onLogout}
+          loggingOut={loggingOut}
+        >
+          <SubmitForm
+            key={rerun?.n ?? 0}
+            initialJcl={rerun?.jcl}
+            initialNote={rerun?.note}
+            onSubmitted={upsertJob}
+          />
+          {jobListContent}
+          {selectedJob && (
+            <OutputViewer
+              key={selectedJob.id}
+              job={selectedJob}
+              onJobUpdate={upsertJob}
+              onClose={() => setSelectedJobId(null)}
+            />
+          )}
+        </PageShell>
+      </div>
+
+      {page === "History" && (
+        <History
+          onNavigate={navigate}
+          onRerun={handleRerun}
+          user={user}
+          onLogout={onLogout}
+          loggingOut={loggingOut}
         />
       )}
-    </PageShell>
+    </>
   );
 }

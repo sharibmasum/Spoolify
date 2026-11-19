@@ -8,6 +8,8 @@ import { recordStatus, recordSubmitted } from "./db.js";
 import { createHistoryRouter } from "./history-routes.js";
 import { handleStream, publishJob } from "./job-stream.js";
 import { buildSession, HISTORY_SOURCE, toApiFile, toApiJob } from "./mainframe.js";
+import { createScheduleRouter } from "./schedule-routes.js";
+import { createScheduler } from "./scheduler.js";
 
 const app = express();
 app.use(cors());
@@ -116,6 +118,34 @@ const route = (handler) => async (req, res) => {
   }
 };
 
+// The one submit path: POST /api/jobs and the scheduler both call this.
+// owner is the Spoolify user the job is for: the logged-in user, or the user who
+// created the schedule. scheduleId is set when a schedule submitted the job.
+async function submitJcl(jcl, { owner, scheduleId = null }) {
+  if (typeof jcl !== "string" || !JOB_STATEMENT.test(jcl)) {
+    throw new HttpError(400, "jcl must be a string containing a JOB statement");
+  }
+
+  const job = await SubmitJobs.submitJcl(buildSession(), jcl);
+  // Every job runs under the shared mainframe account, so the owner is the
+  // Spoolify user, never a value from the request body.
+  const apiJob = toApiJob({ ...job, owner });
+  publishJob(apiJob);
+  recordSubmitted(apiJob, jcl, HISTORY_SOURCE, scheduleId);
+  return apiJob;
+}
+
+const scheduler = createScheduler({
+  source: HISTORY_SOURCE,
+  // Fired schedules fail the same way a manual submit does, with the same message.
+  submit: (jcl, options) =>
+    submitJcl(jcl, options).catch((err) => {
+      throw toHttpError(err);
+    }),
+});
+// Creating, pausing and deleting schedules needs a login, like submitting a job.
+app.use(createScheduleRouter(scheduler, HISTORY_SOURCE, requireAuth));
+
 app.post(
   "/api/jobs",
   requireAuth,
@@ -123,18 +153,8 @@ app.post(
     if (!req.is("application/json")) {
       throw new HttpError(415, "Content-Type must be application/json");
     }
-    const { jcl } = req.body;
-    if (typeof jcl !== "string" || !JOB_STATEMENT.test(jcl)) {
-      throw new HttpError(400, "jcl must be a string containing a JOB statement");
-    }
-
-    const job = await SubmitJobs.submitJcl(buildSession(), jcl);
-    // Every job runs under the shared mainframe account, so the owner is the
-    // logged-in Spoolify user, never a value from the request body.
-    const apiJob = toApiJob({ ...job, owner: req.username });
-    publishJob(apiJob);
+    const apiJob = await submitJcl(req.body.jcl, { owner: req.username });
     res.status(201).location(`/api/jobs/${apiJob.id}`).json(apiJob);
-    recordSubmitted(apiJob, jcl, HISTORY_SOURCE);
   })
 );
 
@@ -227,4 +247,5 @@ app.use((err, req, res, next) => {
 
 app.listen(PORT, () => {
   console.log(`Spoolify server listening on port ${PORT}`);
+  scheduler.start();
 });

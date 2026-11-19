@@ -20,19 +20,23 @@ async function request(path, options) {
 
   if (res.status === 204) return null;
   const body = await res.json().catch(() => null);
+
   if (!res.ok) {
+    let message;
     // The API returns errors as { "error": "..." }.
-    if (res.status === 401) {
-      const error = new Error(body?.error ?? "Not logged in");
-      error.status = 401;
-      throw error;
+    if (body?.error) {
+      message = body.error;
+    } else if (res.status >= 500) {
+      message = "Can't reach the server.";
+    } else {
+      message = `Request failed (HTTP ${res.status}).`;
     }
-    if (body?.error) throw new Error(body.error);
-    // A 5xx with no error body comes from the dev proxy when the API
-    // server is down.
-    if (res.status >= 500) throw new Error("Can't reach the server.");
-    throw new Error(`Request failed (HTTP ${res.status}).`);
+
+    const err = new Error(message);
+    err.status = res.status;
+    throw err;
   }
+
   return body;
 }
 
@@ -83,4 +87,20 @@ export function login(username, password) {
 
 export function logout() {
   return request("/api/logout", { method: "POST" });
+}
+
+// filters: { name, owner, status, from, to }; empty values are left out.
+export function listHistory(filters = {}) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    const v = typeof value === "string" ? value.trim() : value;
+    if (v) params.set(key, v);
+  }
+  const query = params.toString();
+  return request(`/api/history${query ? `?${query}` : ""}`);
+}
+
+// One history entry, including the original `jcl`.
+export function getHistoryEntry(historyId) {
+  return request(`/api/history/${encodeURIComponent(historyId)}`);
 }

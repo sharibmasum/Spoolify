@@ -18,6 +18,14 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
   const [activeFileId, setActiveFileId] = useState(null);
   const [contents, setContents] = useState({}); // fileId -> text
   const [error, setError] = useState(null);
+  // The server no longer has this job (e.g. an old history entry whose
+  // spool output aged off). That's a normal case, not an error.
+  const [gone, setGone] = useState(false);
+
+  function handleLoadError(err) {
+    if (err.status === 404) setGone(true);
+    else setError(err.message);
+  }
   const [canceling, setCanceling] = useState(false);
   const [cancelError, setCancelError] = useState(null);
 
@@ -47,7 +55,7 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
   // Until the job finishes, refresh it so the viewer (and the list) see
   // it reach OUTPUT.
   useEffect(() => {
-    if (finished) return;
+    if (finished || gone) return;
     let cancelled = false;
 
     async function refresh() {
@@ -57,7 +65,7 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
         setError(null);
         onJobUpdate(latest);
       } catch (err) {
-        if (!cancelled) setError(err.message);
+        if (!cancelled) handleLoadError(err);
       }
     }
 
@@ -67,10 +75,10 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [job.id, finished]);
+  }, [job.id, finished, gone]);
 
   useEffect(() => {
-    if (!finished) return;
+    if (!finished || gone) return;
     let cancelled = false;
 
     listSpoolFiles(job.id)
@@ -81,13 +89,13 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
         setActiveFileId(list[0]?.id ?? null);
       })
       .catch((err) => {
-        if (!cancelled) setError(err.message);
+        if (!cancelled) handleLoadError(err);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [job.id, finished]);
+  }, [job.id, finished, gone]);
 
   // Load a file's text the first time its tab is opened.
   useEffect(() => {
@@ -110,7 +118,14 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
   }, [job.id, activeFileId, contents]);
 
   let body;
-  if (error) {
+  if (gone) {
+    body = (
+      <p className="output-viewer__notice">
+        No output available. {job.name} is no longer on the mainframe, so its
+        output can't be shown.
+      </p>
+    );
+  } else if (error) {
     body = (
       <p className="output-viewer__notice output-viewer__notice--error" role="alert">
         Couldn't load output: {error}
@@ -179,7 +194,7 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
             </p>
           </div>
           <div>
-            {!finished && (
+            {!finished && !gone && (
               <button
                 type="button"
                 className="button button--secondary"
