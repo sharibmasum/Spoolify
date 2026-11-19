@@ -4,13 +4,35 @@ import JobList from "./components/JobList.jsx";
 import SubmitForm from "./components/SubmitForm.jsx";
 import OutputViewer from "./components/OutputViewer.jsx";
 import FilterBar, { EMPTY_FILTERS, matchesFilters } from "./components/FilterBar.jsx";
+import History from "./History.jsx";
 import { useJobStream } from "./useJobStream.js";
+
+// Header items that have a page. Others (Queues, Logs) do nothing yet.
+const PAGES = ["Jobs", "History"];
 
 export default function App() {
   // null = not loaded from the server yet (so we never flash fake jobs).
   const [jobs, setJobs] = useState(null);
   const [selectedJobId, setSelectedJobId] = useState(null);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [page, setPage] = useState("Jobs");
+  // JCL sent from History's "Re-run"; `n` gives SubmitForm a new key so it
+  // loads it.
+  const [rerun, setRerun] = useState(null);
+
+  function navigate(item) {
+    if (PAGES.includes(item)) setPage(item);
+  }
+
+  function handleRerun(jcl, entry) {
+    setRerun((prev) => ({
+      jcl,
+      note: `Loaded the JCL from ${entry.name} (${entry.jobId}). Check it, then Submit.`,
+      n: (prev?.n ?? 0) + 1,
+    }));
+    setPage("Jobs");
+    window.scrollTo(0, 0);
+  }
 
   // Match on id (never array index): update the job in place, or add it
   // to the top if it's new. Shared by the SSE stream and the submit form.
@@ -51,22 +73,36 @@ export default function App() {
     jobListContent = <div className="job-list__empty">Loading jobs…</div>;
   }
 
+  // The Jobs page stays mounted (just hidden) while History is open, so
+  // anything typed in the submit form is still there when you come back.
   return (
-    <PageShell
-      title="Jobs"
-      description="Jobs submitted to the mainframe, newest first."
-    >
-      <SubmitForm onSubmitted={upsertJob} />
-      {jobListContent}
-      {selectedJob && (
-        <OutputViewer
-          // A new key per job resets the viewer's loaded files.
-          key={selectedJob.id}
-          job={selectedJob}
-          onJobUpdate={upsertJob}
-          onClose={() => setSelectedJobId(null)}
-        />
-      )}
-    </PageShell>
+    <>
+      <div hidden={page !== "Jobs"}>
+        <PageShell
+          title="Jobs"
+          description="Jobs submitted to the mainframe, newest first."
+          activePage="Jobs"
+          onNavigate={navigate}
+        >
+          <SubmitForm
+            key={rerun?.n ?? 0}
+            initialJcl={rerun?.jcl}
+            initialNote={rerun?.note}
+            onSubmitted={upsertJob}
+          />
+          {jobListContent}
+          {selectedJob && (
+            <OutputViewer
+              // A new key per job resets the viewer's loaded files.
+              key={selectedJob.id}
+              job={selectedJob}
+              onJobUpdate={upsertJob}
+              onClose={() => setSelectedJobId(null)}
+            />
+          )}
+        </PageShell>
+      </div>
+      {page === "History" && <History onNavigate={navigate} onRerun={handleRerun} />}
+    </>
   );
 }

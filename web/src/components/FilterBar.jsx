@@ -24,7 +24,9 @@ export function matchesFilters(job, filters) {
 // Filter controls for the job list. The text boxes update instantly on
 // screen, but only tell the parent (onChange) after typing pauses for
 // 250ms, so the list isn't re-filtered on every keystroke.
-export default function FilterBar({ filters, onChange }) {
+// `children` (optional) are extra filter fields shown before the Clear
+// button, e.g. History's date range. Clear empties every key in `filters`.
+export default function FilterBar({ filters, onChange, children }) {
   const [name, setName] = useState(filters.name);
   const [owner, setOwner] = useState(filters.owner);
 
@@ -44,10 +46,10 @@ export default function FilterBar({ filters, onChange }) {
     // Reset the boxes right away and cancel any pending typing update.
     setName("");
     setOwner("");
-    onChange(EMPTY_FILTERS);
+    onChange(Object.fromEntries(Object.keys({ ...EMPTY_FILTERS, ...filters }).map((k) => [k, ""])));
   }
 
-  const isFiltering = Boolean(name || owner || filters.status);
+  const isFiltering = Boolean(name || owner || Object.values(filters).some(Boolean));
 
   return (
     <div className="filter-bar" role="search" aria-label="Filter jobs">
@@ -88,6 +90,8 @@ export default function FilterBar({ filters, onChange }) {
           ))}
         </select>
       </label>
+
+      {children}
 
       <button
         type="button"
