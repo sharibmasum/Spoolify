@@ -534,3 +534,108 @@ Response: `200 OK`.
 ```
 
 Errors: `401` if not logged in or the session has expired.
+
+## Schedules
+
+Both servers can submit saved JCL on their own: once at a set time (`runAt`)
+or repeatedly on a cron timetable (`cron`). Schedules are stored in the same
+SQLite file as job history, so they survive a restart. Like history, the mock
+and the real server each see only their own schedules.
+
+Each fire goes through the same submit path as `POST /api/jobs` and is recorded
+in job history.
+
+On the real server, creating, pausing/resuming and deleting a schedule require
+a login (see Login), like submitting a job; without one they return `401`.
+The user who creates a schedule becomes its `owner` and the owner of every job
+it submits. Listing schedules stays open. The mock has no login, so its
+schedules have `owner: null` and their jobs get the mock's default owner. If the submit fails (for example, `server/.env` is missing or
+the mainframe rejects the login), the error is logged by the server and stored
+in the schedule's `lastError`. The schedule stays armed.
+
+**Time zone:** cron expressions run in the server's local time zone, reported
+in each schedule's `timezone` field. Users cannot pick another zone. `runAt` is
+an absolute instant, so time zones do not affect it.
+
+**After a restart:** every enabled schedule is armed again. A recurring
+schedule does not catch up on runs it missed while the server was down. It
+waits for its next time. A one-off whose `runAt` passed while the server was
+down fires once, as soon as the server starts.
+
+### Schedule shape
+
+```json
+{
+  "id": 3,
+  "owner": "SHARIB",
+  "name": "NIGHTLY",
+  "jcl": "//NIGHTLY JOB (ACCT)\n//S1 EXEC PGM=IEFBR14",
+  "cron": "0 2 * * *",
+  "runAt": null,
+  "enabled": true,
+  "timezone": "America/Toronto",
+  "createdAt": "2026-11-16T23:41:47.357Z",
+  "lastRunAt": "2026-11-16T07:00:00.004Z",
+  "nextRunAt": "2026-11-17T07:00:00.000Z",
+  "lastJobId": "NIGHTLY-JOB00021",
+  "lastError": null
+}
+```
+
+- `owner`: the logged-in user who created the schedule; `null` on the mock.
+- Exactly one of `cron` and `runAt` is set.
+- `nextRunAt`: `null` while paused, and after a one-off has fired.
+- `lastJobId`: API `id` of the job most recently submitted by this schedule.
+- `lastError`: message from the most recent failed fire, cleared by the next
+  successful one.
+- All times are UTC ISO timestamps.
+
+## 14. Create a schedule
+
+`POST /api/schedules` with `Content-Type: application/json`.
+
+```json
+{ "name": "Nightly cleanup", "jcl": "//NIGHTLY JOB ...", "cron": "0 2 * * *" }
+```
+
+```json
+{ "jcl": "//NIGHTLY JOB ...", "runAt": "2026-11-17T09:30:00-05:00" }
+```
+
+- `jcl` (required): must contain a JOB statement.
+- `cron`: standard 5-field cron expression (minute, hour, day of month,
+  month, day of week). A seconds field is not accepted.
+- `runAt`: ISO date-time with a time zone, in the future.
+- `name` (optional): up to 100 characters. Defaults to the JCL job name.
+
+Send exactly one of `cron` and `runAt`.
+
+Response: `201 Created`, with the schedule and a `Location` header.
+Invalid input returns `400`.
+
+## 15. List schedules
+
+`GET /api/schedules` returns `200 OK` with all schedules, oldest first.
+`GET /api/schedules/:id` returns one schedule, or `404`.
+
+## 16. Pause or resume a schedule
+
+`PATCH /api/schedules/:id` with `{ "enabled": false }` or `{ "enabled": true }`.
+
+Pausing stops the schedule immediately. Resuming re-arms it from its next
+time. Resuming a one-off whose `runAt` has passed returns `409`; create a new
+schedule instead.
+
+Response: `200 OK`, with the updated schedule.
+
+## 17. Delete a schedule
+
+`DELETE /api/schedules/:id` stops the schedule and removes it permanently.
+Jobs it already submitted stay in job history.
+
+Response: `204 No Content`, or `404`.
+
+## 18. List a schedule's jobs
+
+`GET /api/schedules/:id/history` returns `200 OK` with the history entries of
+the jobs this schedule submitted, newest first, or `404`.
