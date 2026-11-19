@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Login from "./components/Login.jsx";
+import { getCurrentUser, logout } from "./api.js";
 import PageShell from "./components/PageShell.jsx";
 import JobList from "./components/JobList.jsx";
 import SubmitForm from "./components/SubmitForm.jsx";
@@ -7,17 +9,68 @@ import FilterBar, { EMPTY_FILTERS, matchesFilters } from "./components/FilterBar
 import History from "./History.jsx";
 import { useJobStream } from "./useJobStream.js";
 
-// Header items that have a page. Others (Queues, Logs) do nothing yet.
 const PAGES = ["Jobs", "History"];
 
 export default function App() {
-  // null = not loaded from the server yet (so we never flash fake jobs).
+  const [user, setUser] = useState(undefined);
+  const [sessionError, setSessionError] = useState(null);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    getCurrentUser()
+      .then((currentUser) => {
+        if (active) setUser(currentUser);
+      })
+      .catch((err) => {
+        if (active) setSessionError(err.message);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleLogout() {
+    setSessionError(null);
+    setLoggingOut(true);
+
+    try {
+      await logout();
+      setUser(null);
+    } catch (err) {
+      setSessionError(err.message);
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
+  if (user === undefined) {
+    return (
+      <div className="job-list__empty" role={sessionError ? "alert" : "status"}>
+        {sessionError ? `${sessionError} Refresh to try again.` : "Checking session…"}
+      </div>
+    );
+  }
+
+  if (!user) return <Login onLoggedIn={setUser} />;
+
+  return (
+    <Dashboard
+      user={user}
+      onLogout={handleLogout}
+      loggingOut={loggingOut}
+      sessionError={sessionError}
+    />
+  );
+}
+
+function Dashboard({ user, onLogout, loggingOut, sessionError }) {
   const [jobs, setJobs] = useState(null);
   const [selectedJobId, setSelectedJobId] = useState(null);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [page, setPage] = useState("Jobs");
-  // JCL sent from History's "Re-run"; `n` gives SubmitForm a new key so it
-  // loads it.
   const [rerun, setRerun] = useState(null);
 
   function navigate(item) {
@@ -34,25 +87,22 @@ export default function App() {
     window.scrollTo(0, 0);
   }
 
-  // Match on id (never array index): update the job in place, or add it
-  // to the top if it's new. Shared by the SSE stream and the submit form.
   function upsertJob(updated) {
     setJobs((prev) => {
       const list = prev ?? [];
-      return list.some((j) => j.id === updated.id)
-        ? list.map((j) => (j.id === updated.id ? { ...j, ...updated } : j))
+      return list.some((job) => job.id === updated.id)
+        ? list.map((job) => (job.id === updated.id ? { ...job, ...updated } : job))
         : [updated, ...list];
     });
   }
 
   const mode = useJobStream({
     onJob: upsertJob,
-    onDelete: ({ id }) => setJobs((prev) => prev && prev.filter((j) => j.id !== id)),
+    onDelete: ({ id }) => setJobs((prev) => prev && prev.filter((job) => job.id !== id)),
     onSnapshot: (list) => setJobs(list),
   });
 
-  // Look the job up by id so the viewer always sees its latest status.
-  const selectedJob = jobs?.find((j) => j.id === selectedJobId);
+  const selectedJob = jobs?.find((job) => job.id === selectedJobId);
 
   let jobListContent;
   if (jobs) {
@@ -73,16 +123,24 @@ export default function App() {
     jobListContent = <div className="job-list__empty">Loading jobs…</div>;
   }
 
-  // The Jobs page stays mounted (just hidden) while History is open, so
-  // anything typed in the submit form is still there when you come back.
+  // Keep Jobs mounted so switching to History preserves the submit form.
   return (
     <>
+      {sessionError && (
+        <p className="submit-form__message submit-form__message--error" role="alert">
+          {sessionError}
+        </p>
+      )}
+
       <div hidden={page !== "Jobs"}>
         <PageShell
           title="Jobs"
           description="Jobs submitted to the mainframe, newest first."
           activePage="Jobs"
           onNavigate={navigate}
+          user={user}
+          onLogout={onLogout}
+          loggingOut={loggingOut}
         >
           <SubmitForm
             key={rerun?.n ?? 0}
@@ -93,7 +151,6 @@ export default function App() {
           {jobListContent}
           {selectedJob && (
             <OutputViewer
-              // A new key per job resets the viewer's loaded files.
               key={selectedJob.id}
               job={selectedJob}
               onJobUpdate={upsertJob}
@@ -102,7 +159,16 @@ export default function App() {
           )}
         </PageShell>
       </div>
-      {page === "History" && <History onNavigate={navigate} onRerun={handleRerun} />}
+
+      {page === "History" && (
+        <History
+          onNavigate={navigate}
+          onRerun={handleRerun}
+          user={user}
+          onLogout={onLogout}
+          loggingOut={loggingOut}
+        />
+      )}
     </>
   );
 }

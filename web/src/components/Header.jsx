@@ -1,14 +1,19 @@
 const NAV_ITEMS = ["Jobs", "History", "Queues", "Logs"];
 
-// activePage: which nav item is highlighted. onNavigate(item) is called
-// when a nav link is clicked (App decides which items have a page).
-export default function Header({ activePage = "Jobs", onNavigate }) {
+export default function Header({
+  activePage = "Jobs",
+  onNavigate,
+  user,
+  onLogout,
+  loggingOut,
+}) {
   return (
     <header className="app-header">
       <div className="app-header__brand">
         <span className="app-header__mark">SP</span>
         <span className="app-header__title">Spoolify</span>
       </div>
+
       <nav className="app-header__nav">
         {NAV_ITEMS.map((item) => (
           <a
@@ -27,6 +32,20 @@ export default function Header({ activePage = "Jobs", onNavigate }) {
           </a>
         ))}
       </nav>
+
+      {user && (
+        <div className="app-header__account">
+          <span>Signed in as <strong>{user.username}</strong></span>
+          <button
+            className="button button--secondary"
+            type="button"
+            onClick={onLogout}
+            disabled={loggingOut}
+          >
+            {loggingOut ? "Logging out…" : "Log out"}
+          </button>
+        </div>
+      )}
     </header>
   );
 }
