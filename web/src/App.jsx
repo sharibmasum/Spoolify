@@ -5,10 +5,11 @@ import SubmitForm from "./components/SubmitForm.jsx";
 import OutputViewer from "./components/OutputViewer.jsx";
 import FilterBar, { EMPTY_FILTERS, matchesFilters } from "./components/FilterBar.jsx";
 import History from "./History.jsx";
+import Scheduler from "./Scheduler.jsx";
 import { useJobStream } from "./useJobStream.js";
 
 // Header items that have a page. Others (Queues, Logs) do nothing yet.
-const PAGES = ["Jobs", "History"];
+const PAGES = ["Jobs", "History", "Schedules"];
 
 export default function App() {
   // null = not loaded from the server yet (so we never flash fake jobs).
@@ -103,6 +104,7 @@ export default function App() {
         </PageShell>
       </div>
       {page === "History" && <History onNavigate={navigate} onRerun={handleRerun} />}
+      {page === "Schedules" && <Scheduler onNavigate={navigate} />}
     </>
   );
 }

@@ -1,4 +1,4 @@
-const NAV_ITEMS = ["Jobs", "History", "Queues", "Logs"];
+const NAV_ITEMS = ["Jobs", "History", "Schedules", "Queues", "Logs"];
 
 // activePage: which nav item is highlighted. onNavigate(item) is called
 // when a nav link is clicked (App decides which items have a page).
