@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Login from "./components/Login.jsx";
+import { getCurrentUser, logout } from "./api.js";
 import PageShell from "./components/PageShell.jsx";
 import JobList from "./components/JobList.jsx";
 import SubmitForm from "./components/SubmitForm.jsx";
@@ -7,6 +9,61 @@ import FilterBar, { EMPTY_FILTERS, matchesFilters } from "./components/FilterBar
 import { useJobStream } from "./useJobStream.js";
 
 export default function App() {
+  const [user, setUser] = useState(undefined);
+  const [sessionError, setSessionError] = useState(null);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    getCurrentUser()
+      .then((currentUser) => {
+        if (active) setUser(currentUser);
+      })
+      .catch((err) => {
+        if (active) setSessionError(err.message);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleLogout() {
+    setSessionError(null);
+    setLoggingOut(true);
+
+    try {
+      await logout();
+      setUser(null);
+    } catch (err) {
+      setSessionError(err.message);
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
+  if (user === undefined) {
+    return (
+      <div className="job-list__empty" role={sessionError ? "alert" : "status"}>
+        {sessionError ? `${sessionError} Refresh to try again.` : "Checking session…"}
+      </div>
+    );
+  }
+
+  if (!user) return <Login onLoggedIn={setUser} />;
+
+  return (
+    <Dashboard
+      user={user}
+      onLogout={handleLogout}
+      loggingOut={loggingOut}
+      sessionError={sessionError}
+    />
+  );
+}
+
+function Dashboard({ user, onLogout, loggingOut, sessionError }) {
   // null = not loaded from the server yet (so we never flash fake jobs).
   const [jobs, setJobs] = useState(null);
   const [selectedJobId, setSelectedJobId] = useState(null);
@@ -55,7 +112,15 @@ export default function App() {
     <PageShell
       title="Jobs"
       description="Jobs submitted to the mainframe, newest first."
+      user={user}
+      onLogout={onLogout}
+      loggingOut={loggingOut}
     >
+      {sessionError && (
+        <p className="submit-form__message submit-form__message--error" role="alert">
+          {sessionError}
+        </p>
+      )}
       <SubmitForm onSubmitted={upsertJob} />
       {jobListContent}
       {selectedJob && (

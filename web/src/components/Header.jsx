@@ -1,6 +1,6 @@
 const NAV_ITEMS = ["Jobs", "Queues", "Logs"];
 
-export default function Header() {
+export default function Header({ user, onLogout, loggingOut }) {
   return (
     <header className="app-header">
       <div className="app-header__brand">
@@ -20,6 +20,19 @@ export default function Header() {
           </a>
         ))}
       </nav>
+      {user && (
+        <div className="app-header__account">
+          <span>Signed in as <strong>{user.username}</strong></span>
+          <button
+            className="button button--secondary"
+            type="button"
+            onClick={onLogout}
+            disabled={loggingOut}
+          >
+            {loggingOut ? "Logging out…" : "Log out"}
+          </button>
+        </div>
+      )}
     </header>
   );
 }
