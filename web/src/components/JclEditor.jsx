@@ -12,9 +12,11 @@ const fromProps = Annotation.define();
 
 // Template picker + CodeMirror editor with JCL highlighting (SPOOL-14).
 // Same props as the old textarea version: value, onChange, disabled.
+// idPrefix keeps element IDs unique when a page shows several editors
+// (the job chain builder has one per step).
 // Choosing a template replaces the current text; the picker then goes back
 // to its placeholder so the same template can be chosen again to reset.
-export default function JclEditor({ value, onChange, disabled }) {
+export default function JclEditor({ value, onChange, disabled, idPrefix = "jcl-editor" }) {
   const containerRef = useRef(null);
   const viewRef = useRef(null);
   const editableRef = useRef(new Compartment());
@@ -36,8 +38,8 @@ export default function JclEditor({ value, onChange, disabled }) {
           jcl,
           editableRef.current.of(editableExtensions(disabled)),
           EditorView.contentAttributes.of({
-            id: "jcl-editor-text",
-            "aria-labelledby": "jcl-editor-label",
+            id: `${idPrefix}-text`,
+            "aria-labelledby": `${idPrefix}-label`,
             "aria-multiline": "true",
             spellcheck: "false",
             autocorrect: "off",
@@ -89,7 +91,7 @@ export default function JclEditor({ value, onChange, disabled }) {
       <div className="jcl-editor__toolbar">
         <span
           className="jcl-editor__label"
-          id="jcl-editor-label"
+          id={`${idPrefix}-label`}
           onClick={() => viewRef.current?.focus()}
         >
           JCL

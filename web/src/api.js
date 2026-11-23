@@ -104,3 +104,29 @@ export function listHistory(filters = {}) {
 export function getHistoryEntry(historyId) {
   return request(`/api/history/${encodeURIComponent(historyId)}`);
 }
+
+function chainPath(id) {
+  return `/api/chains/${encodeURIComponent(id)}`;
+}
+
+// Starts a job chain (SPOOL-8): steps is a list of JCL strings, run in order.
+// Resolves straight away with the chain; poll getChain for progress.
+export function startChain(steps) {
+  return request("/api/chains", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ steps }),
+  });
+}
+
+export function listChains() {
+  return request("/api/chains");
+}
+
+export function getChain(id) {
+  return request(chainPath(id));
+}
+
+export function cancelChain(id) {
+  return request(`${chainPath(id)}/cancel`, { method: "POST" });
+}

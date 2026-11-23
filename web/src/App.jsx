@@ -7,9 +7,10 @@ import SubmitForm from "./components/SubmitForm.jsx";
 import OutputViewer from "./components/OutputViewer.jsx";
 import FilterBar, { EMPTY_FILTERS, matchesFilters } from "./components/FilterBar.jsx";
 import History from "./History.jsx";
+import Chains from "./Chains.jsx";
 import { useJobStream } from "./useJobStream.js";
 
-const PAGES = ["Jobs", "History"];
+const PAGES = ["Jobs", "History", "Chains"];
 
 export default function App() {
   const [user, setUser] = useState(undefined);
@@ -168,6 +169,10 @@ function Dashboard({ user, onLogout, loggingOut, sessionError }) {
           onLogout={onLogout}
           loggingOut={loggingOut}
         />
+      )}
+
+      {page === "Chains" && (
+        <Chains onNavigate={navigate} user={user} onLogout={onLogout} loggingOut={loggingOut} />
       )}
     </>
   );
