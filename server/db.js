@@ -67,6 +67,38 @@ const MIGRATIONS = [
    CREATE INDEX schedules_source ON schedules (source);
    ALTER TABLE job_history ADD COLUMN schedule_id INTEGER REFERENCES schedules (id) ON DELETE SET NULL;
    CREATE INDEX job_history_schedule ON job_history (schedule_id);`,
+
+  // 4: job chains (SPOOL-8). A chain is an ordered list of JCL steps, each
+  // submitted only after the one before it ends with CC 0004 or lower.
+  // chain_steps keeps every step, including ones never submitted, so a chain
+  // can be shown in full even after its history rows are trimmed.
+  // job_history.chain_id and chain_step tag the jobs a chain submitted.
+  `CREATE TABLE chains (
+     id TEXT PRIMARY KEY,
+     source TEXT NOT NULL,
+     owner TEXT,
+     status TEXT NOT NULL,
+     error TEXT,
+     created_at TEXT NOT NULL,
+     finished_at TEXT
+   );
+   CREATE INDEX chains_source_status ON chains (source, status);
+   CREATE TABLE chain_steps (
+     chain_id TEXT NOT NULL REFERENCES chains (id) ON DELETE CASCADE,
+     step INTEGER NOT NULL,
+     name TEXT NOT NULL,
+     jcl TEXT NOT NULL,
+     state TEXT NOT NULL,
+     job_api_id TEXT,
+     job_id TEXT,
+     job_status TEXT,
+     return_code TEXT,
+     error TEXT,
+     PRIMARY KEY (chain_id, step)
+   );
+   ALTER TABLE job_history ADD COLUMN chain_id TEXT REFERENCES chains (id) ON DELETE SET NULL;
+   ALTER TABLE job_history ADD COLUMN chain_step INTEGER;
+   CREATE INDEX job_history_chain ON job_history (chain_id);`,
 ];
 
 db.transaction(() => {
@@ -89,8 +121,10 @@ const safely = (label, fn) => (...args) => {
 };
 
 const insertJob = db.prepare(
-  `INSERT INTO job_history (api_id, job_id, name, owner, status, return_code, jcl, source, submitted_at, schedule_id)
-   VALUES (@id, @jobId, @name, @owner, @status, @returnCode, @jcl, @source, @now, @scheduleId)`
+  `INSERT INTO job_history
+     (api_id, job_id, name, owner, status, return_code, jcl, source, submitted_at, schedule_id, chain_id, chain_step)
+   VALUES
+     (@id, @jobId, @name, @owner, @status, @returnCode, @jcl, @source, @now, @scheduleId, @chainId, @chainStep)`
 );
 const trimSource = db.prepare(
   `DELETE FROM job_history
@@ -116,8 +150,8 @@ const deleteOne = db.prepare("DELETE FROM job_history WHERE id = ? AND source = 
 
 const now = () => new Date().toISOString();
 
-const recordSubmittedTx = db.transaction((job, jcl, source, scheduleId) => {
-  insertJob.run({ ...job, returnCode: job.returnCode ?? null, jcl, source, now: now(), scheduleId });
+const recordSubmittedTx = db.transaction((job, jcl, source, tags) => {
+  insertJob.run({ ...job, returnCode: job.returnCode ?? null, jcl, source, now: now(), ...tags });
   trimSource.run({ source, limit: HISTORY_LIMIT });
 });
 
@@ -129,9 +163,12 @@ const recordStatusesTx = db.transaction((jobs, source) => {
 });
 
 // job is the shared API job shape (docs/api.md); source is "mock" or "mainframe".
-// scheduleId is set when the scheduler, not a person, submitted the job.
-export const recordSubmitted = safely("insert", (job, jcl, source, scheduleId = null) =>
-  recordSubmittedTx(job, jcl, source, scheduleId)
+// tags say what submitted the job: scheduleId for the scheduler, chainId and
+// chainStep (0-based) for a job chain. A person's submit has no tags.
+export const recordSubmitted = safely(
+  "insert",
+  (job, jcl, source, { scheduleId = null, chainId = null, chainStep = null } = {}) =>
+    recordSubmittedTx(job, jcl, source, { scheduleId, chainId, chainStep })
 );
 
 // Brings history up to date with jobs the server has just seen. Jobs with no
@@ -151,6 +188,8 @@ function toHistoryJob(row, { withJcl = false } = {}) {
     returnCode: row.return_code,
     submittedAt: row.submitted_at,
     finishedAt: row.finished_at,
+    chainId: row.chain_id,
+    chainStep: row.chain_step,
   };
   if (withJcl) job.jcl = row.jcl;
   return job;
@@ -230,6 +269,71 @@ export function updateSchedule(id, fields) {
 
 export function deleteSchedule(id, source) {
   return db.prepare("DELETE FROM schedules WHERE id = ? AND source = ?").run(id, source).changes > 0;
+}
+
+// ---- Job chains (SPOOL-8). Rows are returned as stored; jobChains.js shapes them for the API.
+
+const insertChainStmt = db.prepare(
+  `INSERT INTO chains (id, source, owner, status, created_at) VALUES (@id, @source, @owner, 'running', @now)`
+);
+const insertChainStepStmt = db.prepare(
+  `INSERT INTO chain_steps (chain_id, step, name, jcl, state) VALUES (@chainId, @step, @name, @jcl, 'pending')`
+);
+const selectChainSteps = db.prepare("SELECT * FROM chain_steps WHERE chain_id = ? ORDER BY step");
+
+// steps: [{ name, jcl }] in run order. Every step starts out pending.
+export const insertChain = db.transaction(({ id, owner = null, steps }, source) => {
+  insertChainStmt.run({ id, source, owner, now: now() });
+  steps.forEach(({ name, jcl }, step) => insertChainStepStmt.run({ chainId: id, step, name, jcl }));
+});
+
+// Returns the chain row with its step rows in order, or null.
+export function getChain(id, source) {
+  const chain = db.prepare("SELECT * FROM chains WHERE id = ? AND source = ?").get(id, source);
+  return chain ? { ...chain, steps: selectChainSteps.all(id) } : null;
+}
+
+export function listChains(source) {
+  return db
+    .prepare("SELECT * FROM chains WHERE source = ? ORDER BY created_at DESC, rowid DESC")
+    .all(source)
+    .map((chain) => ({ ...chain, steps: selectChainSteps.all(chain.id) }));
+}
+
+export function listRunningChainIds(source) {
+  return db.prepare("SELECT id FROM chains WHERE source = ? AND status = 'running'").pluck().all(source);
+}
+
+const CHAIN_COLUMNS = new Set(["status", "error", "finished_at"]);
+const CHAIN_STEP_COLUMNS = new Set(["state", "job_api_id", "job_id", "job_status", "return_code", "error"]);
+
+function updateColumns(table, allowed, where, fields) {
+  const keys = Object.keys(fields).filter((key) => allowed.has(key));
+  if (keys.length === 0) return;
+  db.prepare(`UPDATE ${table} SET ${keys.map((key) => `${key} = @${key}`).join(", ")} WHERE ${where}`).run(fields);
+}
+
+// Ends a chain: sets its final status, and marks every step that never got to
+// run as skipped, so it reads as "will never run" rather than "not yet".
+export const finishChain = db.transaction((id, status, error = null) => {
+  updateColumns("chains", CHAIN_COLUMNS, "id = @id", { id, status, error, finished_at: now() });
+  db.prepare("UPDATE chain_steps SET state = 'skipped' WHERE chain_id = ? AND state = 'pending'").run(id);
+});
+
+// Writes only the given columns, e.g. updateChainStep(id, 1, { state: "running" }).
+export function updateChainStep(chainId, step, fields) {
+  updateColumns("chain_steps", CHAIN_STEP_COLUMNS, "chain_id = @chainId AND step = @step", {
+    ...fields,
+    chainId,
+    step,
+  });
+}
+
+export function listHistoryForChain(chainId, source) {
+  return db
+    .prepare("SELECT * FROM job_history WHERE chain_id = ? AND source = ? ORDER BY chain_step, id")
+    .all(chainId, source)
+    .map((row) => toHistoryJob(row));
 }
 
 const selectUser = db.prepare("SELECT * FROM users WHERE username = ?");
