@@ -4,8 +4,10 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import { CancelJobs, GetJobs, SubmitJobs } from "@zowe/zos-jobs-for-zowe-sdk";
 import { login, logout, me, requireAuth } from "./auth.js";
+import { createChainRouter } from "./chain-routes.js";
 import { recordStatus, recordSubmitted } from "./db.js";
 import { createHistoryRouter } from "./history-routes.js";
+import { createChainRunner } from "./jobChains.js";
 import { handleStream, publishJob } from "./job-stream.js";
 import { buildSession, HISTORY_SOURCE, toApiFile, toApiJob } from "./mainframe.js";
 import { createScheduleRouter } from "./schedule-routes.js";
@@ -118,10 +120,11 @@ const route = (handler) => async (req, res) => {
   }
 };
 
-// The one submit path: POST /api/jobs and the scheduler both call this.
+// The one submit path: POST /api/jobs, the scheduler and job chains all call this.
 // owner is the Spoolify user the job is for: the logged-in user, or the user who
-// created the schedule. scheduleId is set when a schedule submitted the job.
-async function submitJcl(jcl, { owner, scheduleId = null }) {
+// created the schedule or chain. tags (scheduleId, or chainId and chainStep) say
+// what submitted the job; see recordSubmitted.
+async function submitJcl(jcl, { owner, ...tags }) {
   if (typeof jcl !== "string" || !JOB_STATEMENT.test(jcl)) {
     throw new HttpError(400, "jcl must be a string containing a JOB statement");
   }
@@ -131,20 +134,37 @@ async function submitJcl(jcl, { owner, scheduleId = null }) {
   // Spoolify user, never a value from the request body.
   const apiJob = toApiJob({ ...job, owner });
   publishJob(apiJob);
-  recordSubmitted(apiJob, jcl, HISTORY_SOURCE, scheduleId);
+  recordSubmitted(apiJob, jcl, HISTORY_SOURCE, tags);
   return apiJob;
 }
+
+// Mainframe errors reach schedules and chains as the same HttpError a request would get.
+const asHttpError = (err) => {
+  throw toHttpError(err);
+};
 
 const scheduler = createScheduler({
   source: HISTORY_SOURCE,
   // Fired schedules fail the same way a manual submit does, with the same message.
-  submit: (jcl, options) =>
-    submitJcl(jcl, options).catch((err) => {
-      throw toHttpError(err);
-    }),
+  submit: (jcl, options) => submitJcl(jcl, options).catch(asHttpError),
 });
 // Creating, pausing and deleting schedules needs a login, like submitting a job.
 app.use(createScheduleRouter(scheduler, HISTORY_SOURCE, requireAuth));
+
+const chains = createChainRunner({
+  source: HISTORY_SOURCE,
+  submit: (step, options) => submitJcl(step.jcl, options).catch(asHttpError),
+  // Each look at a chain's job also brings its history row up to date, as GET /api/jobs/:id does.
+  getJob: async (id) => {
+    const job = toApiJob(await findJob(buildSession(), id).catch(asHttpError));
+    recordStatus(job, HISTORY_SOURCE);
+    return job;
+  },
+  // Matches the live job stream's poll interval.
+  pollMs: 5000,
+});
+// Starting and canceling a chain needs a login, like submitting a job.
+app.use(createChainRouter(chains, { requireAuth }));
 
 app.post(
   "/api/jobs",
@@ -248,4 +268,5 @@ app.use((err, req, res, next) => {
 app.listen(PORT, () => {
   console.log(`Spoolify server listening on port ${PORT}`);
   scheduler.start();
+  chains.start();
 });

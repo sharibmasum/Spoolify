@@ -383,7 +383,9 @@ longer knows about the job. The real server's limitation is listed under
   "status": "OUTPUT",
   "returnCode": "CC 0000",
   "submittedAt": "2026-11-14T18:02:11.482Z",
-  "finishedAt": "2026-11-14T18:02:17.519Z"
+  "finishedAt": "2026-11-14T18:02:17.519Z",
+  "chainId": null,
+  "chainStep": null
 }
 ```
 
@@ -396,6 +398,9 @@ longer knows about the job. The real server's limitation is listed under
 - `submittedAt`: UTC ISO timestamp of the submit.
 - `finishedAt`: UTC ISO timestamp of when the server saw the job reach `OUTPUT`,
   or `null` before then.
+- `chainId`, `chainStep`: set when a job chain submitted the job (see Job
+  chains): the chain's `id`, and the step's 0-based position in it. `null`
+  otherwise.
 
 ## 8. List job history
 
@@ -639,3 +644,131 @@ Response: `204 No Content`, or `404`.
 
 `GET /api/schedules/:id/history` returns `200 OK` with the history entries of
 the jobs this schedule submitted, newest first, or `404`.
+
+## Job chains
+
+A chain is an ordered list of JCL steps. The server submits the first step,
+waits for its job to reach `OUTPUT`, and submits the next step only if the job
+ended with `CC 0000` through `CC 0004`. Any other result stops the chain, and
+the steps after it are never submitted. This includes a higher condition code,
+`JCL ERROR`, an `ABEND`, `CANCELED`, or no return code at all.
+
+A chain runs in the background, so starting one returns straight away. Poll
+`GET /api/chains/:id` for progress. The real server checks a running step's job
+every 5 seconds, the mock every second. A step whose job has not reached
+`OUTPUT` within 30 minutes (for example, a job held on the mainframe) fails the
+chain.
+
+Every step goes through the same submit path as `POST /api/jobs` and is
+recorded in job history, tagged with the chain's `id` and the step's position.
+Chains are stored in the same SQLite file as history, and the mock and the real
+server each see only their own.
+
+On the real server, starting and canceling a chain require a login (see Login),
+like submitting a job; without one they return `401`. The logged-in user
+becomes the chain's `owner` and the owner of every job it submits. Reading
+chains stays open. The mock has no login, so its chains have `owner: null` and
+their jobs get the mock's default owner.
+
+**After a restart:** a chain cannot pick up where it left off. When a server
+starts, any of its chains still marked `running` become `failed`. A step whose
+job was still running becomes `failed`, and steps not yet submitted become
+`skipped`. A job that was already submitted keeps running on the mainframe.
+
+### Chain shape
+
+```json
+{
+  "id": "4b1f0c3e-8d2a-4f6b-9c1e-2a7d5e8f9b10",
+  "owner": "RUSHD",
+  "status": "failed",
+  "error": "Step 2 ended with CC 0008",
+  "createdAt": "2026-11-22T18:02:11.482Z",
+  "finishedAt": "2026-11-22T18:02:29.519Z",
+  "steps": [
+    {
+      "step": 0,
+      "name": "EXTRACT",
+      "state": "succeeded",
+      "job": { "id": "EXTRACT-JOB00031", "jobId": "JOB00031", "status": "OUTPUT", "returnCode": "CC 0000" },
+      "error": null
+    },
+    {
+      "step": 1,
+      "name": "SORT",
+      "state": "failed",
+      "job": { "id": "SORT-JOB00032", "jobId": "JOB00032", "status": "OUTPUT", "returnCode": "CC 0008" },
+      "error": null
+    },
+    {
+      "step": 2,
+      "name": "REPORT",
+      "state": "skipped",
+      "job": null,
+      "error": null
+    }
+  ]
+}
+```
+
+- `id`: the chain ID, a UUID.
+- `owner`: the logged-in user who started the chain; `null` on the mock.
+- `status`: `running`, `succeeded` (every step passed), `failed` (a step did
+  not pass), or `canceled`.
+- `error`: why the chain failed, or `null`.
+- `finishedAt`: when the chain stopped, or `null` while it is running. A
+  canceled chain gets `finishedAt` when it is canceled, even if its last job is
+  still running.
+- `steps`: every step, in run order, including steps that were never submitted.
+  - `step`: 0-based position. `name`: the step's JCL job name.
+  - `state`:
+    - `pending`: not submitted yet, and will be if the steps before it pass.
+    - `running`: submitted, and its job has not finished.
+    - `succeeded`: its job ended with `CC 0000` through `CC 0004`.
+    - `failed`: its job ended with anything else, or the step could not be
+      submitted or followed.
+    - `skipped`: never submitted, and never will be, because an earlier step
+      failed or the chain was canceled.
+  - `job`: the submitted job's API `id`, `jobId`, `status` and `returnCode` as
+    last seen, or `null` if the step was never submitted.
+  - `error`: why the step failed when its job did not decide it. Examples: the
+    submit was rejected, the job could not be found, or it timed out. `null`
+    otherwise.
+
+## 19. Start a chain
+
+`POST /api/chains` with `Content-Type: application/json`.
+
+```json
+{ "steps": ["//EXTRACT JOB ...", "//SORT JOB ...", "//REPORT JOB ..."] }
+```
+
+- `steps` (required): 1 to 20 JCL strings, in run order. Each must contain a
+  JOB statement.
+- Mock only: a step can instead be an object with `jcl` and `mockResult`
+  (same values as `POST /api/jobs`), to choose how that step ends:
+  `{ "jcl": "//SORT JOB ...", "mockResult": "CC 0008" }`.
+
+Response: `202 Accepted`, with the chain and a `Location` header. The first
+step is already `running`. Invalid input returns `400`, and no step is
+submitted.
+
+## 20. List chains
+
+`GET /api/chains` returns `200 OK` with all chains, newest first.
+`GET /api/chains/:id` returns one chain, or `404`.
+
+## 21. Cancel a chain
+
+`POST /api/chains/:id/cancel` stops the chain before its next step is
+submitted. It does not cancel a job that is already running. That job keeps
+running, and its step still updates when it finishes. To stop the job too,
+cancel it with `DELETE /api/jobs/:id`.
+
+Response: `200 OK`, with the chain (`status: "canceled"`). A chain that has
+already finished returns `409`. An unknown chain returns `404`.
+
+## 22. List a chain's jobs
+
+`GET /api/chains/:id/history` returns `200 OK` with the history entries of the
+jobs this chain submitted, in step order, or `404`.
