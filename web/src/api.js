@@ -10,25 +10,33 @@ const API_URL = import.meta.env.VITE_API_URL ?? "";
 export async function request(path, options) {
   let res;
   try {
-    res = await fetch(`${API_URL}${path}`, options);
+    res = await fetch(`${API_URL}${path}`, {
+      ...options,
+      credentials: "same-origin",
+    });
   } catch {
     throw new Error("Can't reach the server.");
   }
 
   if (res.status === 204) return null;
   const body = await res.json().catch(() => null);
+
   if (!res.ok) {
     let message;
     // The API returns errors as { "error": "..." }.
-    if (body?.error) message = body.error;
-    // A 5xx with no error body comes from the dev proxy when the API
-    // server is down.
-    else if (res.status >= 500) message = "Can't reach the server.";
-    else message = `Request failed (HTTP ${res.status}).`;
+    if (body?.error) {
+      message = body.error;
+    } else if (res.status >= 500) {
+      message = "Can't reach the server.";
+    } else {
+      message = `Request failed (HTTP ${res.status}).`;
+    }
+
     const err = new Error(message);
-    err.status = res.status; // e.g. 404 when a job's output has aged off
+    err.status = res.status;
     throw err;
   }
+
   return body;
 }
 
@@ -60,6 +68,27 @@ export function getSpoolFile(id, fileId) {
   return request(`${jobPath(id)}/files/${encodeURIComponent(fileId)}`);
 }
 
+export async function getCurrentUser() {
+  try {
+    return await request("/api/me");
+  } catch (err) {
+    if (err.status === 401) return null;
+    throw err;
+  }
+}
+
+export function login(username, password) {
+  return request("/api/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export function logout() {
+  return request("/api/logout", { method: "POST" });
+}
+
 // filters: { name, owner, status, from, to }; empty values are left out.
 export function listHistory(filters = {}) {
   const params = new URLSearchParams();
@@ -74,4 +103,30 @@ export function listHistory(filters = {}) {
 // One history entry, including the original `jcl`.
 export function getHistoryEntry(historyId) {
   return request(`/api/history/${encodeURIComponent(historyId)}`);
+}
+
+function chainPath(id) {
+  return `/api/chains/${encodeURIComponent(id)}`;
+}
+
+// Starts a job chain (SPOOL-8): steps is a list of JCL strings, run in order.
+// Resolves straight away with the chain; poll getChain for progress.
+export function startChain(steps) {
+  return request("/api/chains", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ steps }),
+  });
+}
+
+export function listChains() {
+  return request("/api/chains");
+}
+
+export function getChain(id) {
+  return request(chainPath(id));
+}
+
+export function cancelChain(id) {
+  return request(`${chainPath(id)}/cancel`, { method: "POST" });
 }

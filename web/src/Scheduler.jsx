@@ -344,7 +344,7 @@ function ScheduleRow({ schedule, busy, expanded, onToggleExpand, onToggleEnabled
 
 // Create, view, pause/resume and delete schedules (SPOOL-13) through
 // /api/schedules. onNavigate(page) switches pages from the header.
-export default function Scheduler({ onNavigate }) {
+export default function Scheduler({ onNavigate, user, onLogout, loggingOut }) {
   const [schedules, setSchedules] = useState(null); // null = loading
   const [loadError, setLoadError] = useState(null);
   const [actionError, setActionError] = useState(null);
@@ -449,6 +449,9 @@ export default function Scheduler({ onNavigate }) {
       description="Run saved JCL once at a set time, or repeatedly on a cron timetable."
       activePage="Schedules"
       onNavigate={onNavigate}
+      user={user}
+      onLogout={onLogout}
+      loggingOut={loggingOut}
     >
       <ScheduleForm onCreated={refresh} />
 

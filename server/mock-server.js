@@ -1,7 +1,9 @@
 import express from "express";
 import { mockJobs } from "../web/src/mockJobs.js";
+import { createChainRouter } from "./chain-routes.js";
 import { recordStatus, recordSubmitted } from "./db.js";
 import { createHistoryRouter } from "./history-routes.js";
+import { createChainRunner } from "./jobChains.js";
 import { createScheduleRouter } from "./schedule-routes.js";
 import { createScheduler } from "./scheduler.js";
 
@@ -151,9 +153,10 @@ app.get("/api/stream", (req, res) => {
 
 class SubmitError extends Error {}
 
-// The one submit path: POST /api/jobs and the scheduler both call this.
+// The one submit path: POST /api/jobs, the scheduler and job chains all call this.
+// tags say what submitted the job; see recordSubmitted.
 // Throws SubmitError (a 400) for bad input.
-function submitJcl({ jcl, owner = "SHARIB", mockResult = "CC 0000" }, scheduleId = null) {
+function submitJcl({ jcl, owner = "SHARIB", mockResult = "CC 0000" }, tags = {}) {
   if (typeof jcl !== "string" || !jcl.trim()) {
     throw new SubmitError("jcl must be a nonempty string");
   }
@@ -190,16 +193,35 @@ function submitJcl({ jcl, owner = "SHARIB", mockResult = "CC 0000" }, scheduleId
 
   broadcast(job);
   schedule(job);
-  recordSubmitted(job, jcl, HISTORY_SOURCE, scheduleId);
+  recordSubmitted(job, jcl, HISTORY_SOURCE, tags);
   return job;
 }
 
 const scheduler = createScheduler({
   source: HISTORY_SOURCE,
   // The mock has no login, so scheduled jobs get the same default owner as a manual submit.
-  submit: async (jcl, { scheduleId }) => submitJcl({ jcl }, scheduleId),
+  submit: async (jcl, { scheduleId }) => submitJcl({ jcl }, { scheduleId }),
 });
 app.use(createScheduleRouter(scheduler, HISTORY_SOURCE));
+
+const chains = createChainRunner({
+  source: HISTORY_SOURCE,
+  // Like scheduled jobs, chain steps get the default owner. step.mockResult
+  // picks how the step ends, so a chain that stops partway can be tried out.
+  submit: async ({ jcl, mockResult }, { chainId, chainStep }) => submitJcl({ jcl, mockResult }, { chainId, chainStep }),
+  getJob: async (id) => {
+    const job = jobs.get(id);
+    if (!job) throw Object.assign(new Error("Job not found"), { status: 404 });
+    return { ...job };
+  },
+  // Mock jobs change status every 3 seconds.
+  pollMs: 1000,
+});
+app.use(
+  createChainRouter(chains, {
+    stepFields: { mockResult: (value) => (allowedResults.has(value) ? null : "Invalid mockResult") },
+  })
+);
 
 app.post("/api/jobs", (req, res) => {
   if (!req.is("application/json")) {
@@ -310,4 +332,5 @@ app.listen(port, () => {
     schedule(job);
   }
   scheduler.start();
+  chains.start();
 });
