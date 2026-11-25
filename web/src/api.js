@@ -7,7 +7,7 @@ const API_URL = import.meta.env.VITE_API_URL ?? "";
 
 // Sends a request and returns the parsed JSON body. Throws an Error whose
 // message is safe to show on screen.
-async function request(path, options) {
+export async function request(path, options) {
   let res;
   try {
     res = await fetch(`${API_URL}${path}`, {
