@@ -1,6 +1,6 @@
 import express from "express";
-import { listHistoryForSchedule } from "./db.js";
-import { cronError, ScheduleError } from "./scheduler.js";
+import { listHistoryForSchedule } from "../lib/db.js";
+import { cronError, ScheduleError } from "../lib/scheduler.js";
 
 // Same JOB statement rule as the mock's POST /api/jobs; its job name is the default schedule name.
 const JOB_STATEMENT = /^\/\/([A-Z@#$][A-Z0-9@#$]{0,7})[ \t]+JOB(?:[ \t,]|$)/im;

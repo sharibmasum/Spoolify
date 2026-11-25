@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import StatusBadge from "./StatusBadge.jsx";
-import { cancelJob, getJob, getSpoolFile, listSpoolFiles } from "../api.js";
+import { cancelJob, getJob, getSpoolFile, listSpoolFiles } from "../lib/api.js";
 
 const REFRESH_INTERVAL_MS = 3000;
 

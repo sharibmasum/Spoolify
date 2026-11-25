@@ -1,15 +1,15 @@
 import { useEffect, useState } from "react";
 import Login from "./components/Login.jsx";
-import { getCurrentUser, logout } from "./api.js";
+import { getCurrentUser, logout } from "./lib/api.js";
 import PageShell from "./components/PageShell.jsx";
 import JobList from "./components/JobList.jsx";
 import SubmitForm from "./components/SubmitForm.jsx";
 import OutputViewer from "./components/OutputViewer.jsx";
 import FilterBar, { EMPTY_FILTERS, matchesFilters } from "./components/FilterBar.jsx";
-import History from "./History.jsx";
-import Chains from "./Chains.jsx";
-import Scheduler from "./Scheduler.jsx";
-import { useJobStream } from "./useJobStream.js";
+import History from "./pages/History.jsx";
+import Chains from "./pages/Chains.jsx";
+import Scheduler from "./pages/Scheduler.jsx";
+import { useJobStream } from "./lib/useJobStream.js";
 
 // Header items that have a page. Others (Queues, Logs) do nothing yet.
 const PAGES = ["Jobs", "History", "Chains", "Schedules"];

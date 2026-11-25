@@ -1,5 +1,5 @@
 import express from "express";
-import { deleteHistory, getHistory, listHistory } from "./db.js";
+import { deleteHistory, getHistory, listHistory } from "../lib/db.js";
 
 // GET /api/history uses the same filters as GET /api/jobs, plus a date range.
 const HISTORY_FILTERS = new Set(["owner", "name", "status", "from", "to"]);

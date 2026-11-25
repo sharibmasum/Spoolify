@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import JclEditor from "./JclEditor.jsx";
-import { startChain } from "../api.js";
-import { JCL_TEMPLATES } from "../jclTemplates.js";
+import { startChain } from "../lib/api.js";
+import { JCL_TEMPLATES } from "../lib/jclTemplates.js";
 
 // Matches the server's limit (POST /api/chains).
 const MAX_STEPS = 20;

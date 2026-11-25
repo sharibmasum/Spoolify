@@ -1,11 +1,11 @@
 import express from "express";
-import { mockJobs } from "../web/src/mockJobs.js";
-import { createChainRouter } from "./chain-routes.js";
-import { recordStatus, recordSubmitted } from "./db.js";
-import { createHistoryRouter } from "./history-routes.js";
-import { createChainRunner } from "./jobChains.js";
-import { createScheduleRouter } from "./schedule-routes.js";
-import { createScheduler } from "./scheduler.js";
+import { mockJobs } from "../web/src/lib/mockJobs.js";
+import { createChainRouter } from "./routes/chain-routes.js";
+import { recordStatus, recordSubmitted } from "./lib/db.js";
+import { createHistoryRouter } from "./routes/history-routes.js";
+import { createChainRunner } from "./lib/jobChains.js";
+import { createScheduleRouter } from "./routes/schedule-routes.js";
+import { createScheduler } from "./lib/scheduler.js";
 
 const HISTORY_SOURCE = "mock";
 

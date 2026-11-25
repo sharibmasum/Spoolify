@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import PageShell from "./components/PageShell.jsx";
-import ChainBuilder from "./components/ChainBuilder.jsx";
-import ChainView from "./components/ChainView.jsx";
-import { listChains } from "./api.js";
-import "./components/chains.css";
+import PageShell from "../components/PageShell.jsx";
+import ChainBuilder from "../components/ChainBuilder.jsx";
+import ChainView from "../components/ChainView.jsx";
+import { listChains } from "../lib/api.js";
+import "../components/chains.css";
 
 // Shows only the newest chains until asked for more.
 const RECENT_COUNT = 5;

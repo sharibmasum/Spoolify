@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import PageShell from "./components/PageShell.jsx";
-import FilterBar, { EMPTY_FILTERS } from "./components/FilterBar.jsx";
-import StatusBadge from "./components/StatusBadge.jsx";
-import OutputViewer from "./components/OutputViewer.jsx";
-import { getHistoryEntry, listHistory } from "./api.js";
-import "./components/history.css";
+import PageShell from "../components/PageShell.jsx";
+import FilterBar, { EMPTY_FILTERS } from "../components/FilterBar.jsx";
+import StatusBadge from "../components/StatusBadge.jsx";
+import OutputViewer from "../components/OutputViewer.jsx";
+import { getHistoryEntry, listHistory } from "../lib/api.js";
+import "../components/history.css";
 
 const EMPTY_HISTORY_FILTERS = { ...EMPTY_FILTERS, from: "", to: "" };
 const PAGE_SIZE = 50;

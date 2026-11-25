@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 // One SQLite file shared by the real and mock servers. SPOOLIFY_DB overrides the
 // path, e.g. to point a test run at a throwaway file.
-const DB_PATH = process.env.SPOOLIFY_DB || fileURLToPath(new URL("./spoolify.db", import.meta.url));
+const DB_PATH = process.env.SPOOLIFY_DB || fileURLToPath(new URL("../spoolify.db", import.meta.url));
 
 // Rows kept per source; older rows are trimmed on each insert.
 export const HISTORY_LIMIT = 500;

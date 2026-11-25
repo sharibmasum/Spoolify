@@ -2,8 +2,8 @@ import { useEffect, useRef } from "react";
 import { minimalSetup } from "codemirror";
 import { Annotation, Compartment, EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
-import { JCL_TEMPLATES } from "../jclTemplates.js";
-import { jcl } from "../jclLanguage.js";
+import { JCL_TEMPLATES } from "../lib/jclTemplates.js";
+import { jcl } from "../lib/jclLanguage.js";
 import "./jcl-editor.css";
 
 // Marks edits that came from the `value` prop (e.g. a template load), so we

@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { createInterface } from "node:readline";
-import { normalizeUsername } from "./auth.js";
-import { saveUser } from "./db.js";
+import { normalizeUsername } from "../lib/auth.js";
+import { saveUser } from "../lib/db.js";
 
 // Creates a login user, or resets an existing user's password.
 //
