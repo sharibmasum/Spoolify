@@ -1,7 +1,7 @@
 import { useState } from "react";
 import JclEditor from "./JclEditor.jsx";
-import { submitJob } from "../api.js";
-import { JCL_TEMPLATES } from "../jclTemplates.js";
+import { submitJob } from "../lib/api.js";
+import { JCL_TEMPLATES } from "../lib/jclTemplates.js";
 
 // initialJcl / initialNote: optional starting JCL and a note to show with
 // it (used by History's "Re-run"). Give the form a new `key` to load new ones.

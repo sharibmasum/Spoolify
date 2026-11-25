@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { getCurrentUser, login } from "../api.js";
+import { getCurrentUser, login } from "../lib/api.js";
 
 export default function Login({ onLoggedIn }) {
   const [username, setUsername] = useState("");

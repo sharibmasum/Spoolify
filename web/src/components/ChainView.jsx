@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import OutputViewer from "./OutputViewer.jsx";
-import { cancelChain, getChain } from "../api.js";
+import { cancelChain, getChain } from "../lib/api.js";
 
 // Same pace as OutputViewer's refresh of an unfinished job.
 const REFRESH_INTERVAL_MS = 3000;

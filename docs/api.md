@@ -12,7 +12,7 @@ npm run mock
 
 Base URL: `http://localhost:4000`
 
-The mock server uses in-memory data seeded from `web/src/mockJobs.js`.
+The mock server uses in-memory data seeded from `web/src/lib/mockJobs.js`.
 Restarting the server resets the live job list. No mainframe connection is required.
 Job history (sections 8–10) is stored in `server/spoolify.db` and survives restarts.
 

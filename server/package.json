@@ -9,8 +9,8 @@
     "dev": "node --watch index.js",
     "start": "node index.js",
     "mock": "node mock-server.js",
-    "seed-user": "node seed-user.js",
-    "test:mainframe": "node test-mainframe-connection.js"
+    "seed-user": "node scripts/seed-user.js",
+    "test:mainframe": "node scripts/test-mainframe-connection.js"
   },
   "dependencies": {
     "@zowe/core-for-zowe-sdk": "^8.43.0",

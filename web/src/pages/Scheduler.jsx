@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import PageShell from "./components/PageShell.jsx";
-import JclEditor from "./components/JclEditor.jsx";
+import PageShell from "../components/PageShell.jsx";
+import JclEditor from "../components/JclEditor.jsx";
 import {
   createSchedule,
   deleteSchedule,
   listScheduleJobs,
   listSchedules,
   setScheduleEnabled,
-} from "./scheduleApi.js";
-import { JCL_TEMPLATES } from "./jclTemplates.js";
-import "./components/scheduler.css";
+} from "../lib/scheduleApi.js";
+import { JCL_TEMPLATES } from "../lib/jclTemplates.js";
+import "../components/scheduler.css";
 
 // Schedules don't use SSE like jobs do; the list is re-fetched after every
 // action, on Refresh, and every few seconds so repeating schedules visibly

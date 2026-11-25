@@ -1,5 +1,5 @@
 import express from "express";
-import { ChainError } from "./jobChains.js";
+import { ChainError } from "../lib/jobChains.js";
 
 // Same JOB statement rule as schedules; its job name becomes the step's name.
 const JOB_STATEMENT = /^\/\/([A-Z@#$][A-Z0-9@#$]{0,7})[ \t]+JOB(?:[ \t,]|$)/im;
