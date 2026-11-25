@@ -1,4 +1,6 @@
 import express from "express";
+import cookieParser from "cookie-parser";
+import { randomUUID } from "node:crypto";
 import { mockJobs } from "../web/src/lib/mockJobs.js";
 import { createChainRouter } from "./routes/chain-routes.js";
 import { recordStatus, recordSubmitted } from "./lib/db.js";
@@ -6,6 +8,7 @@ import { createHistoryRouter } from "./routes/history-routes.js";
 import { createChainRunner } from "./lib/jobChains.js";
 import { createScheduleRouter } from "./routes/schedule-routes.js";
 import { createScheduler } from "./lib/scheduler.js";
+import { SESSION_COOKIE, normalizeUsername } from "./lib/auth.js";
 
 const HISTORY_SOURCE = "mock";
 
@@ -13,7 +16,41 @@ const app = express();
 const port = process.env.MOCK_PORT || 4000;
 
 app.use(express.json({ limit: "1mb" }));
+app.use(cookieParser());
 app.use(createHistoryRouter(HISTORY_SOURCE));
+
+// The mock has no real user database, so login accepts any username in the
+// valid format with any non-empty password (no bcrypt/db round-trip) — just
+// enough so the Login UI and session cookie work the same way they do
+// against the real server, without needing `npm run seed-user` first.
+const mockSessions = new Map(); // token -> username
+
+app.post("/api/login", (req, res) => {
+  const { username, password } = req.body ?? {};
+  const name = normalizeUsername(username);
+  if (!name || typeof password !== "string" || password.length === 0) {
+    return res.status(401).json({ error: "Invalid username or password" });
+  }
+
+  const token = randomUUID();
+  mockSessions.set(token, name);
+  res.cookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", path: "/" });
+  res.json({ username: name });
+});
+
+app.post("/api/logout", (req, res) => {
+  const token = req.cookies?.[SESSION_COOKIE];
+  if (token) mockSessions.delete(token);
+  res.clearCookie(SESSION_COOKIE, { httpOnly: true, sameSite: "lax", path: "/" });
+  res.status(204).end();
+});
+
+app.get("/api/me", (req, res) => {
+  const token = req.cookies?.[SESSION_COOKIE];
+  const username = token ? mockSessions.get(token) : undefined;
+  if (!username) return res.status(401).json({ error: "Not logged in" });
+  res.json({ username });
+});
 
 // Copy seed data so this server can change it independently.
 const jobs = new Map(mockJobs.map((job) => [job.id, { ...job }]));
