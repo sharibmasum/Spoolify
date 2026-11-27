@@ -18,7 +18,22 @@ function resolveStatus(job) {
   return { token: "input", label: job.status };
 }
 
+// missedStates comes from a live update (GET /api/stream) when the real server's
+// polling could not see every status the job passed through (FR-15).
 export default function StatusBadge({ job }) {
   const { token, label } = resolveStatus(job);
-  return <span className={`status-badge status-badge--${token}`}>{label}</span>;
+  const missed = job.missedStates?.length > 0 ? job.missedStates.join(", ") : null;
+  return (
+    <>
+      <span className={`status-badge status-badge--${token}`}>{label}</span>
+      {missed && (
+        <span
+          className="status-badge__missed"
+          title={`This job passed through ${missed} between two checks of the mainframe, so that state was never shown live.`}
+        >
+          {missed} state may have been missed
+        </span>
+      )}
+    </>
+  );
 }
