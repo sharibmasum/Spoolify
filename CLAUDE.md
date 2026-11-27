@@ -10,7 +10,25 @@ PRD: [docs/PRD.md](docs/PRD.md). Read it before every task and follow its §15 (
 ## Project Management (Jira)
 - Use the **Jira MCP** for all project management. Jira project `SPOOL` is the source of truth for what needs doing; [docs/JIRA.md](docs/JIRA.md) is the brief behind those tickets, not a replacement for checking Jira itself.
 - You are responsible for **your user's tasks**. Before starting work, find or create the relevant Jira ticket and move it to In Progress. Update status and add comments as you go (decisions, blockers, links to branches/PRs). Move it to Done when merged.
-- Don't work on tickets assigned to other people unless asked. If you discover new work, create a ticket for it (tag it with the right PRD section) rather than silently expanding scope.
+- Don't work on tickets assigned to other people unless asked (see Taking over a blocking ticket). If you discover new work, create a ticket for it (tag it with the right PRD section) rather than silently expanding scope.
+- The `/work-ticket` and `/review-ticket` skills in `.claude/skills/` carry out the two sections below.
+
+### Status flow and review
+`To Do` → `In Progress` → `In Review` → `Done`
+
+- Move a ticket to `In Review` once its PR is open, with the ticket key in the PR title. Comment what was met, what differs from the ticket, and what was not verified.
+- Review in a separate session from the one that wrote the code. The reviewer does not edit, approve or merge; it records differences from the ticket and PRD on the PR and the ticket, and adds a short note to any ticket this one blocks if the difference affects it.
+- If changes are needed, the ticket goes back to `In Progress`. Otherwise it stays `In Review` until a person merges the PR, then moves to `Done`. After two rounds of requested changes, ask the user.
+- Filter by `status`, not `statusCategory`: Jira puts `In Review` in the To Do category.
+
+### Taking over a blocking ticket
+Consider it only when a teammate's ticket holds up one of your user's tickets (a blocker link or a Phase 1 gate), it is still `To Do`, no branch or PR exists for it, and no comment shows it is started or refused.
+
+1. With the user's yes, comment on the ticket asking the owner to hand it over. Then stop.
+2. If the owner declines, leave it. If they agree, or at least one working day passes without a reply, ask the user whether to take it.
+3. Only on the user's explicit yes, re-check the conditions, reassign the ticket to the user, comment the previous owner and reason, and note in the PR that it crosses into their PRD §13 area.
+
+Never take over in an unattended run.
 
 ## Repo layout (PRD §4.1)
 - `server/` Express API.
