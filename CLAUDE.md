@@ -22,7 +22,7 @@ PRD: [docs/PRD.md](docs/PRD.md). Read it before every task and follow its §15 (
 - Filter by `status`, not `statusCategory`: Jira puts `In Review` in the To Do category.
 
 ### Taking over a blocking ticket
-Consider it only when a teammate's ticket holds up one of your user's tickets (a blocker link or a Phase 1 gate), it is still `To Do`, no branch or PR exists for it, and no comment shows it is started or refused.
+Consider it only when a teammate's ticket holds up one of your user's tickets (a blocker link or a Phase 1 gate), it is still `To Do`, it is not itself waiting on an unfinished blocker or (for Phase 2 and stretch) the Phase 1 gates, no branch or PR exists for it, and no comment shows it is started or refused.
 
 1. With the user's yes, comment on the ticket asking the owner to hand it over. Then stop.
 2. If the owner declines, leave it. If they agree, or at least one working day passes without a reply, ask the user whether to take it.

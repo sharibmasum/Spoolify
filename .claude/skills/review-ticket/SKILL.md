@@ -41,8 +41,9 @@ Write down what "done" requires. Then read the PR description and `[agent-handof
 
 ## 3. Inspect the code
 
-- Work in a temporary worktree so the user's checkout is untouched: `git fetch origin pull/<n>/head`, `git worktree add <temp-dir> FETCH_HEAD`. Remove it afterwards.
-- Review `git diff origin/main...HEAD`, reading surrounding code where needed.
+- Refresh both sides first: `git fetch origin main`, then `git fetch origin pull/<n>/head`. If either fails, stop.
+- Work in a temporary worktree so the user's checkout is untouched: `git worktree add --detach <temp-dir> <head-commit>`, using the commit recorded in step 1, not `FETCH_HEAD`. Remove it afterwards.
+- Inside that worktree, review `git diff origin/main...HEAD`, reading surrounding code where needed.
 - Run PR code only if the branch is in this repository, not a fork. Run it without `server/.env` or a real mainframe. Read changes to install scripts and dependencies before installing.
 
 ## 4. Check
@@ -69,7 +70,7 @@ Report only what you can support with a file and line, a command result, or a sp
 
 ## 6. Post
 
-Check the head commit again. If it moved, start over from step 3.
+Check the head commit again. If it moved, record the new commit and start over from step 3.
 
 Post this on the PR as a comment review and on the Jira ticket:
 

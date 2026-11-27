@@ -57,6 +57,7 @@ A teammate's ticket is a candidate only if **all** hold:
 
 - It holds up one of the user's tickets: it blocks it through a blocker link, carries a Phase 1 gate label while the user's ticket waits on the gates, or blocks a ticket that does.
 - It is in `To Do`.
+- It is itself eligible under both conditions in step 3. If it is blocked, consider its blocker instead. If it waits on the Phase 1 gates, it is not a candidate.
 - No remote branch or PR mentions its key or ref (check `git ls-remote --heads origin` and `gh pr list --state all --search <key>`, plus a search for the ref, such as `RA-01`).
 - No comment shows the owner or anyone else has started or declined to hand it over.
 
@@ -64,7 +65,7 @@ Then:
 
 1. **First run:** show the user the candidate and a draft comment starting `[agent-takeover-request]` that says which ticket is waiting and asks whether the owner is happy to hand it over. Post it only on the user's yes. Stop.
 2. **Later run:** if the owner declined, stop. If the owner agreed, or at least one working day passed with no reply, tell the user which of the two it is and ask whether to take it.
-3. On yes, re-check the four conditions, reassign the ticket to the user, comment `[agent-takeover]` with the previous owner and reason, and continue at step 5. Say in the PR that it crosses into another person's area (PRD §13).
+3. On yes, re-check **all** the conditions above, including step 3 eligibility. If any fails, do not reassign; tell the user why. Otherwise reassign the ticket to the user, comment `[agent-takeover]` with the previous owner and reason, and continue at step 5. Say in the PR that it crosses into another person's area (PRD §13).
 
 ## 5. Start
 
