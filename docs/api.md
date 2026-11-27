@@ -34,8 +34,16 @@ It uses the same base URL and the same responses as the mock, with these differe
 - `GET /api/jobs` without `owner` returns only the logged-in user's jobs.
 - `:id` can also be a bare job ID such as `JOB00015`.
 - Job objects also include `jobName`, which has the same value as `name`.
-- `GET /api/stream` checks the mainframe about every 5 seconds, so updates can
-  arrive up to 5 seconds late and a short-lived status may never be sent.
+- `GET /api/stream` checks the mainframe every 1.5 seconds by default (z/OSMF
+  cannot push status changes), so an update arrives about 1.5 seconds after the
+  change plus the time z/OSMF takes to answer. Set `JOB_POLL_MS` in
+  `server/.env` to change the interval (whole milliseconds, at least 500).
+  Running chains check their step's job at the same interval.
+- A status that lasts less than one interval can fall between two checks. When
+  the stream sees a job skip a status (for example `INPUT` straight to
+  `OUTPUT`), that update carries `missedStates` (see "Subscribe to job
+  changes"), so the gap is shown instead of silently dropped. Jobs ending in
+  `JCL ERROR` or `SEC ERROR` never run, so they are not flagged.
 - If the mainframe rejects the login, the stream sends `stream-stopped` and stops
   checking until the server restarts, so that retries cannot lock the account.
 - Job history only learns a job's new status when the server sees that job:
@@ -318,12 +326,23 @@ The connection stays open. An initial comment confirms the connection:
 ```
 
 Job creation and every status change send an unnamed SSE message.
-The data is the complete shared job object:
+The data is the complete shared job object, plus `missedStates` when needed:
 
 ```text
 data: {"id":"HELLOJOB-JOB00015","jobId":"JOB00015","name":"HELLOJOB","owner":"SHARIB","status":"ACTIVE","returnCode":null}
 
 data: {"id":"HELLOJOB-JOB00015","jobId":"JOB00015","name":"HELLOJOB","owner":"SHARIB","status":"OUTPUT","returnCode":"CC 0000"}
+
+```
+
+`missedStates` (optional, real server only): the statuses the job must have
+passed through without the server seeing them, in order, for example
+`["ACTIVE"]` when a job went from `INPUT` to `OUTPUT` between two checks. It
+appears only on the message that reported the jump, never in `GET /api/jobs`.
+The mock sends every status change as it happens, so it never sets it.
+
+```text
+data: {"id":"HELLOJOB-JOB00015","jobId":"JOB00015","name":"HELLOJOB","owner":"SHARIB","status":"OUTPUT","returnCode":"CC 0000","missedStates":["ACTIVE"]}
 
 ```
 
