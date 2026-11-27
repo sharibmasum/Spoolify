@@ -4,10 +4,11 @@ Run saved JCL once at a set time, or repeatedly on a cron timetable, without a h
 
 ## Pieces
 
-- `server/scheduler.js` — the engine. Holds one in-process timer per enabled schedule, fires it through the same submit path as `POST /api/jobs` (so a scheduled run looks identical to a manual one in History), and re-arms every enabled schedule on server start.
-- `server/schedule-routes.js` — Express router for `/api/schedules` (create/list/pause/resume/delete) and `/api/schedules/:id/history`. Mounted in both `server/index.js` (behind `requireAuth`) and `server/mock-server.js` (open, since the mock has no login).
-- `web/src/Scheduler.jsx` — the page: a create form (reuses `JclEditor`) and a table of existing schedules with Pause/Resume, Details and Delete.
-- `web/src/scheduleApi.js` — thin client for the above, following the same `request()` pattern as `api.js`.
+- `server/lib/scheduler.js` — the engine. Holds one in-process timer per enabled schedule, fires it through the same submit path as `POST /api/jobs` (so a scheduled run looks identical to a manual one in History), and re-arms every enabled schedule on server start.
+- `server/routes/schedule-routes.js` — Express router for `/api/schedules` (create/list/pause/resume/delete) and `/api/schedules/:id/history`. Mounted in both `server/index.js` (behind `requireAuth`) and `server/mock-server.js` (open, since the mock has no login).
+- `web/src/pages/Scheduler.jsx` — the page: a create form (reuses `JclEditor`) and a table of existing schedules with Pause/Resume, Details and Delete.
+- `web/src/lib/scheduleApi.js` — thin client for the above, following the same `request()` pattern as `api.js`.
+- `server/test/scheduler.test.js` — tests for all of the above behavior, including restart re-arming (see [testing.md](testing.md)).
 
 ## Gotchas
 
@@ -16,3 +17,4 @@ Run saved JCL once at a set time, or repeatedly on a cron timetable, without a h
 - **A missed recurring run is not replayed.** If the server was down when a cron fire was due, it waits for the next scheduled time. A one-off whose time already passed fires once, immediately, on restart.
 - **Mock vs real ownership:** the real server requires login and stamps `owner` with the creator; the mock has no login, so `owner` is always `null` and fired jobs get the mock's default owner — same split as job submission.
 - A finished one-off (`runAt` set, already fired) can't be resumed; the UI only shows Pause/Resume for schedules that can still fire again.
+- **A one-off fires once even if that fire fails.** It records `lastError` and is disabled like a successful one-off; resuming it returns `409`, so create a new schedule to retry. Only recurring schedules "stay armed" after a failed fire.
