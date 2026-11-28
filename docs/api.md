@@ -577,13 +577,17 @@ and the real server each see only their own schedules.
 Each fire goes through the same submit path as `POST /api/jobs` and is recorded
 in job history.
 
-On the real server, creating, pausing/resuming and deleting a schedule require
-a login (see Login), like submitting a job; without one they return `401`.
-The user who creates a schedule becomes its `owner` and the owner of every job
-it submits. Listing schedules stays open. The mock has no login, so its
-schedules have `owner: null` and their jobs get the mock's default owner. If the submit fails (for example, `server/.env` is missing or
-the mainframe rejects the login), the error is logged by the server and stored
-in the schedule's `lastError`. The schedule stays armed.
+On the real server, creating, pausing, resuming, and deleting a schedule
+require a Spoolify session. These actions return `401` without one. The
+creator becomes the schedule's `owner` and the owner of every job it
+submits. Listing schedules stays open. The mock allows schedule actions
+without a session. Its schedules have `owner: null`, and their jobs use
+the mock's default owner.
+
+If submission fails, the server logs the error and stores it in `lastError`.
+A recurring schedule stays armed after a failed submission. A one-off
+schedule becomes disabled after its first submission attempt, whether that
+attempt succeeds or fails.
 
 **Time zone:** cron expressions run in the server's local time zone, reported
 in each schedule's `timezone` field. Users cannot pick another zone. `runAt` is
@@ -682,7 +686,8 @@ the steps after it are never submitted. This includes a higher condition code,
 
 A chain runs in the background, so starting one returns straight away. Poll
 `GET /api/chains/:id` for progress. The real server checks a running step's job
-every 5 seconds, the mock every second. A step whose job has not reached
+at the `JOB_POLL_MS` interval (1,500 ms by default), the same interval used by
+the job stream. The mock checks every second. A step whose job has not reached
 `OUTPUT` within 30 minutes (for example, a job held on the mainframe) fails the
 chain.
 
@@ -691,11 +696,12 @@ recorded in job history, tagged with the chain's `id` and the step's position.
 Chains are stored in the same SQLite file as history, and the mock and the real
 server each see only their own.
 
-On the real server, starting and canceling a chain require a login (see Login),
-like submitting a job; without one they return `401`. The logged-in user
-becomes the chain's `owner` and the owner of every job it submits. Reading
-chains stays open. The mock has no login, so its chains have `owner: null` and
-their jobs get the mock's default owner.
+On the real server, starting and canceling a chain require a Spoolify
+session. These actions return `401` without one. The user who starts the
+chain becomes its `owner` and the owner of every job it submits. Reading
+chains stays open. The mock allows starting and canceling chains without a
+session. Its chains have `owner: null`, and their jobs use the mock's
+default owner.
 
 **After a restart:** a chain cannot pick up where it left off. When a server
 starts, any of its chains still marked `running` become `failed`. A step whose
