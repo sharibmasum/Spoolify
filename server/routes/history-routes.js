@@ -1,8 +1,9 @@
 import express from "express";
 import { deleteHistory, getHistory, listHistory } from "../lib/db.js";
 
-// GET /api/history uses the same filters as GET /api/jobs, plus a date range.
-const HISTORY_FILTERS = new Set(["owner", "name", "status", "from", "to"]);
+// GET /api/history uses the same filters as GET /api/jobs, plus a date range and
+// archived (true lists only rows the retention policy archived).
+const HISTORY_FILTERS = new Set(["owner", "name", "status", "from", "to", "archived"]);
 const JOB_STATUSES = ["INPUT", "ACTIVE", "OUTPUT"];
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_TIME = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -45,7 +46,16 @@ function parseHistoryFilters(query) {
     return { error: "Invalid status filter" };
   }
 
-  const filters = { owner: query.owner?.toUpperCase(), name: query.name?.toUpperCase(), status };
+  if (query.archived !== undefined && !["true", "false"].includes(query.archived)) {
+    return { error: "Invalid archived filter: use true or false" };
+  }
+
+  const filters = {
+    owner: query.owner?.toUpperCase(),
+    name: query.name?.toUpperCase(),
+    status,
+    archived: query.archived === "true",
+  };
   for (const key of ["from", "to"]) {
     if (query[key] === undefined) continue;
     filters[key] = parseDateBound(query[key], key === "to");
