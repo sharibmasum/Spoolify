@@ -382,10 +382,42 @@ Spoolify are recorded: the mock's seed jobs and jobs submitted by other tools
 are not.
 
 The mock and real servers share the file but keep separate history: each server
-only lists, reads, and deletes its own rows. Each keeps its newest 500 rows;
-older ones are removed when a new job is submitted.
+only lists, reads, and deletes its own rows, and applies the retention policy
+below to its own rows only.
 
 History rows cannot be created or edited through the API.
+
+### Retention policy
+
+Old history rows are **archived, never deleted**. Nothing exports history yet,
+so a deleted row would be gone for good. An archived row keeps all its data; it
+is only left out of the default `GET /api/history` list.
+
+Two limits decide when a row is archived. Both are environment variables, so
+they can change without a code change. Each must be a whole number, and `0`
+turns that limit off:
+
+| Variable | Default | Archives |
+|---|---|---|
+| `HISTORY_MAX_ROWS` | `500` | Every row past the server's newest N unarchived rows |
+| `HISTORY_MAX_AGE_DAYS` | `0` (off) | Every row submitted more than N days ago |
+
+With neither variable set, the policy matches the old fixed cap: the newest 500
+rows are listed, and older ones are archived instead of removed.
+
+- The policy runs each time a job is submitted, so changing a limit takes
+  effect on the next submit after a restart.
+- The real server reads these from `server/.env`. The mock server does not
+  load `server/.env`; set them in the shell instead, e.g.
+  `HISTORY_MAX_ROWS=50 npm run mock`.
+- An invalid value (not a whole number) stops the server at startup with an
+  error naming the variable.
+- Raising a limit does not unarchive rows that were already archived.
+
+To see archived rows, use `GET /api/history?archived=true`.
+`GET /api/history/:id` and `DELETE /api/history/:id` work on archived rows the
+same as on current ones, and a schedule's or chain's job list (sections 18 and
+22) still includes its archived rows.
 
 Limitation: if the mock restarts while a job is still running, that job's
 history row keeps its last status (`INPUT` or `ACTIVE`), because the mock no
@@ -406,7 +438,8 @@ longer knows about the job. The real server's limitation is listed under
   "submittedAt": "2026-11-14T18:02:11.482Z",
   "finishedAt": "2026-11-14T18:02:17.519Z",
   "chainId": null,
-  "chainStep": null
+  "chainStep": null,
+  "archivedAt": null
 }
 ```
 
@@ -422,6 +455,8 @@ longer knows about the job. The real server's limitation is listed under
 - `chainId`, `chainStep`: set when a job chain submitted the job (see Job
   chains): the chain's `id`, and the step's 0-based position in it. `null`
   otherwise.
+- `archivedAt`: UTC ISO timestamp of when the retention policy archived the
+  row, or `null` if it is current.
 
 ## 8. List job history
 
@@ -432,6 +467,8 @@ Optional query parameters:
 - `owner`, `name`, `status`: same matching as `GET /api/jobs`.
 - `from`: only jobs submitted at or after this time.
 - `to`: only jobs submitted at or before this time.
+- `archived`: `true` lists only archived rows (see Retention policy); `false`,
+  the default, lists only current ones. Any other value is a `400`.
 
 `from` and `to` accept a date (`2026-11-14`) or an ISO date-time with a time zone
 (`2026-11-14T09:30:00Z`, `2026-11-14T09:30:00-05:00`). A date means a UTC day

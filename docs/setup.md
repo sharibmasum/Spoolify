@@ -181,3 +181,6 @@ The server listens on port 4000 and talks to z/OSMF through the Zowe SDK.
 | `DELETE /api/jobs/:id` | Cancels a queued or running job and keeps its output; returns 409 if it has already finished |
 
 `:id` can be the JES ID (`JOB02657`) or the full ID the API returns (`HELLO-JOB02657`).
+
+Job history keeps the newest 500 rows per server and archives older ones. To change that, set `HISTORY_MAX_ROWS`
+or `HISTORY_MAX_AGE_DAYS` in `server/.env`; see "Retention policy" in [api.md](api.md).

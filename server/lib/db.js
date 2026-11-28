@@ -5,8 +5,22 @@ import { fileURLToPath } from "node:url";
 // path, e.g. to point a test run at a throwaway file.
 const DB_PATH = process.env.SPOOLIFY_DB || fileURLToPath(new URL("../spoolify.db", import.meta.url));
 
-// Rows kept per source; older rows are trimmed on each insert.
-export const HISTORY_LIMIT = 500;
+// History retention (FR-16), set in the environment so it can change without a code
+// change. Rows past either limit are archived, never deleted: nothing exports history
+// yet, so a deleted row would be lost for good. 0 turns a limit off.
+function readLimit(name, fallback) {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`${name} must be a whole number, 0 or more (got "${process.env[name]}")`);
+  }
+  return Number(raw);
+}
+
+// Unarchived rows kept per source. 500 matches the old fixed cap.
+export const HISTORY_MAX_ROWS = readLimit("HISTORY_MAX_ROWS", 500);
+// Rows submitted more than this many days ago are archived. Off by default.
+export const HISTORY_MAX_AGE_DAYS = readLimit("HISTORY_MAX_AGE_DAYS", 0);
 
 export const db = new Database(DB_PATH);
 db.pragma("journal_mode = WAL");
@@ -99,6 +113,11 @@ const MIGRATIONS = [
    ALTER TABLE job_history ADD COLUMN chain_id TEXT REFERENCES chains (id) ON DELETE SET NULL;
    ALTER TABLE job_history ADD COLUMN chain_step INTEGER;
    CREATE INDEX job_history_chain ON job_history (chain_id);`,
+
+  // 5: history retention (SPOOL-34). archived_at is set when the retention policy
+  // archives a row instead of deleting it; null means the row is current.
+  `ALTER TABLE job_history ADD COLUMN archived_at TEXT;
+   CREATE INDEX job_history_source_archived ON job_history (source, archived_at);`,
 ];
 
 db.transaction(() => {
@@ -126,11 +145,17 @@ const insertJob = db.prepare(
    VALUES
      (@id, @jobId, @name, @owner, @status, @returnCode, @jcl, @source, @now, @scheduleId, @chainId, @chainStep)`
 );
-const trimSource = db.prepare(
-  `DELETE FROM job_history
-   WHERE source = @source AND id <= (
-     SELECT id FROM job_history WHERE source = @source ORDER BY id DESC LIMIT 1 OFFSET @limit
+// Archives every current row older than the newest @limit current rows.
+const archivePastLimit = db.prepare(
+  `UPDATE job_history SET archived_at = @now
+   WHERE source = @source AND archived_at IS NULL AND id <= (
+     SELECT id FROM job_history WHERE source = @source AND archived_at IS NULL
+     ORDER BY id DESC LIMIT 1 OFFSET @limit
    )`
+);
+const archiveBefore = db.prepare(
+  `UPDATE job_history SET archived_at = @now
+   WHERE source = @source AND archived_at IS NULL AND submitted_at < @cutoff`
 );
 // Updates the newest unfinished row for this job, and only if something changed.
 const updateStatus = db.prepare(
@@ -150,9 +175,23 @@ const deleteOne = db.prepare("DELETE FROM job_history WHERE id = ? AND source = 
 
 const now = () => new Date().toISOString();
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Applies the retention policy to one source's rows. Runs on every submit.
+function applyRetention(source, timestamp) {
+  if (HISTORY_MAX_ROWS > 0) {
+    archivePastLimit.run({ source, limit: HISTORY_MAX_ROWS, now: timestamp });
+  }
+  if (HISTORY_MAX_AGE_DAYS > 0) {
+    const cutoff = new Date(Date.parse(timestamp) - HISTORY_MAX_AGE_DAYS * DAY_MS).toISOString();
+    archiveBefore.run({ source, cutoff, now: timestamp });
+  }
+}
+
 const recordSubmittedTx = db.transaction((job, jcl, source, tags) => {
-  insertJob.run({ ...job, returnCode: job.returnCode ?? null, jcl, source, now: now(), ...tags });
-  trimSource.run({ source, limit: HISTORY_LIMIT });
+  const timestamp = now();
+  insertJob.run({ ...job, returnCode: job.returnCode ?? null, jcl, source, now: timestamp, ...tags });
+  applyRetention(source, timestamp);
 });
 
 const recordStatusesTx = db.transaction((jobs, source) => {
@@ -190,15 +229,17 @@ function toHistoryJob(row, { withJcl = false } = {}) {
     finishedAt: row.finished_at,
     chainId: row.chain_id,
     chainStep: row.chain_step,
+    archivedAt: row.archived_at,
   };
   if (withJcl) job.jcl = row.jcl;
   return job;
 }
 
 // filters: owner (exact), name (substring), status (exact), from (inclusive),
-// to (exclusive), all already normalized by the caller.
+// to (exclusive), all already normalized by the caller. archived: true lists only
+// archived rows; otherwise only current ones.
 export function listHistory(filters, source) {
-  const where = ["source = @source"];
+  const where = ["source = @source", filters.archived ? "archived_at IS NOT NULL" : "archived_at IS NULL"];
   if (filters.owner !== undefined) where.push("owner = @owner");
   if (filters.name !== undefined) where.push("instr(name, @name) > 0");
   if (filters.status !== undefined) where.push("status = @status");
