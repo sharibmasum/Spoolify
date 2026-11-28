@@ -19,15 +19,18 @@ cd server && npm install && npm test
 | Suite | Covers |
 |---|---|
 | `test/scheduler.test.js` | `/api/schedules` (create/list/get/pause/resume/delete/history, every documented `400`/`404`/`409`/`415`), firing of cron and one-off schedules, `lastError` set/clear, and restart re-arming (SPOOL-27) |
+| `test/chains.test.js` | `/api/chains` (start/list/get/cancel/history, every documented `400`/`404`/`409`/`415`), step transitions `pending`→`running`→`succeeded`/`failed`→`skipped` tail, the `CC 0004` pass threshold for every return-code kind, submit and lookup failures (401/404 stop without retry), the 30-minute step timeout, cancel leaving the running job to finish, and restart marking running chains failed (SPOOL-28) |
 
 ## Patterns
 
 - **One "server" per test.** `startServer()` in `scheduler.test.js` builds a scheduler + router over a unique `source` string. Rows are filtered by `source` (the same way the mock and real servers keep apart), so tests share one database file without seeing each other's data.
 - **Fake submit.** `submit` is a `vi.fn` that records the job in history like the servers' real submit path and returns a job in the shared shape. Set `submit.failWith = "message"` to make fires reject.
+- **Fake mainframe (chains).** `chains.test.js` keeps its own job map: each submitted job goes `INPUT` → `ACTIVE` → `OUTPUT` after `RUN_MS` (3 s of fake time), ending with the step's `result` (`"CC 0008"`, `"JCL ERROR"`, `"NONE"` for no return code, or `"HELD"` to never finish). Set `getJob.failWith` to an error (with a `status` to make it fatal) to fail lookups.
 - **Fake time.** `vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })`. node-cron uses global timers and `Date`, so cron schedules fire under fake time. Leave `setImmediate`/`nextTick` real, or supertest's requests hang. Use `vi.advanceTimersByTimeAsync` (not the sync version) so the async `fire()` settles before you assert.
 - **Simulated restart.** `restartAt(server, iso)` clears every timer (the old process dies), moves the clock while nothing runs, and starts a new scheduler over the same `source` and database.
 
 ## Gotchas
 
-- When a test passes on its first run, break the code it covers once to see it fail. The scheduler suite was checked this way against: `lastError` not cleared, no `409`, missed one-off not fired on restart, cron catching up on restart, and pause not stopping.
+- When a test passes on its first run, break the code it covers once to see it fail. The scheduler suite was checked this way against: `lastError` not cleared, no `409`, missed one-off not fired on restart, cron catching up on restart, and pause not stopping. The chain suite was checked against: a `CC 0008` pass threshold, a 60-minute or missing timeout, restart doing nothing or leaving the step `running`, cancel not stopping the next step or being overwritten by the step's result, and retrying a 401/404 lookup.
+- Fake-timer ordering matters: a job's finish timer and the chain's poll timer can land on the same millisecond. Assert on states just *before* a boundary (`RUN_MS - 1`), not exactly on it.
 - CI wiring (running `npm test` on every PR) is RA-02, not in place yet.
