@@ -23,3 +23,7 @@ build/
 server/.env
 # job history database (local state), plus its WAL side files
 server/spoolify.db*
+
+# Playwright output
+web/playwright-report/
+web/test-results/

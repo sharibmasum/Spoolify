@@ -497,15 +497,16 @@ Errors: `404`.
 
 ## Login
 
-Real server only; the mock has no login. Logging in sets an HTTP-only cookie,
-`spoolify_session`, which the browser then sends with every request. It is
-required for `POST /api/jobs` and `DELETE /api/jobs/:id`.
+Logging in sets an HTTP-only cookie, `spoolify_session`, which the browser
+then sends with every request. On the real server it is required for
+`POST /api/jobs` and `DELETE /api/jobs/:id`; the mock doesn't gate any route
+on it, so a browser session works through the Login screen either way.
 
-Sessions last 24 hours and are kept in memory, so restarting the server logs
-everyone out. Users are stored in `server/spoolify.db` and survive restarts.
-
-There is no signup. To create a user, or reset a user's password, run this from
-the `server` directory and type the password when asked:
+On the real server, sessions last 24 hours and are kept in memory, so
+restarting the server logs everyone out. Users are stored in
+`server/spoolify.db` and survive restarts. There is no signup. To create a
+user, or reset a user's password, run this from the `server` directory and
+type the password when asked:
 
 ```sh
 npm run seed-user -- <username>
@@ -514,6 +515,11 @@ npm run seed-user -- <username>
 Usernames follow the same rules as job owners (1–8 characters) and are not case
 sensitive; they are stored and returned in uppercase. Passwords need at least
 8 characters.
+
+The mock has no real user database: it accepts any username in that format
+with any non-empty password (no `npm run seed-user` needed), just so the
+Login UI and session cookie behave the same way they do against the real
+server.
 
 ## 11. Log in
 

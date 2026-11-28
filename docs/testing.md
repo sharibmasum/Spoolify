@@ -11,6 +11,23 @@ cd server && npm install && npm test
 `npm test` runs `vitest run` once. `npx vitest` (no `run`) watches files and re-runs on change.
 
 ## Layout
+### Browser smoke tests
+
+From the repository root, install both packages and Playwright's Chromium browser:
+
+```bash
+npm ci --prefix server
+npm ci --prefix web
+npm exec --prefix web -- playwright install chromium
+npm run test:e2e --prefix web
+```
+
+Playwright starts `npm run mock` on port 4001 with an in-memory SQLite
+database and starts Vite on port 5174. No mainframe credentials are needed.
+
+The suite covers login and logout, live SSE job transitions, a two-step
+chain, and cron schedule creation. The `web-smoke` job in
+`.github/workflows/test.yml` runs all four tests on pull requests.
 
 - `server/vitest.config.js` — picks up `server/test/**/*.test.js` and loads `test/setup.js` first.
 - `server/test/setup.js` — points `SPOOLIFY_DB` at a fresh temp file before `lib/db.js` is imported, so tests never touch `server/spoolify.db`. Each test file gets its own database.
