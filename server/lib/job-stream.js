@@ -2,7 +2,21 @@ import { GetJobs } from "@zowe/zos-jobs-for-zowe-sdk";
 import { recordStatus } from "./db.js";
 import { buildSession, HISTORY_SOURCE, toApiJob } from "./mainframe.js";
 
-const POLL_MS = 5000;
+// How often the stream asks z/OSMF for job changes. z/OSMF cannot push status
+// changes, so a job that passes through a status faster than this can skip it;
+// see missedStates below. JOB_POLL_MS in server/.env overrides the default.
+const DEFAULT_POLL_MS = 1500;
+const MIN_POLL_MS = 500;
+
+export function pollInterval(value = process.env.JOB_POLL_MS) {
+  if (value === undefined || value === "") return DEFAULT_POLL_MS;
+  const ms = Number(value);
+  if (Number.isInteger(ms) && ms >= MIN_POLL_MS) return ms;
+  console.error(`Ignoring JOB_POLL_MS=${value}: it must be a whole number of at least ${MIN_POLL_MS}. Using ${DEFAULT_POLL_MS}.`);
+  return DEFAULT_POLL_MS;
+}
+
+export const POLL_MS = pollInterval();
 const HEARTBEAT_MS = 15000;
 const STREAM_STOPPED_EVENT = `event: stream-stopped\ndata: ${JSON.stringify({
   error: "Mainframe login failed. Live updates are stopped until the server restarts.",
@@ -16,9 +30,25 @@ let authFailed = false;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const fingerprint = (job) => `${job.status}|${job.returnCode}`;
 
-function send(job) {
+// A job runs INPUT -> ACTIVE -> OUTPUT. Returns the statuses a job must have
+// passed through between two polls without either poll seeing them, e.g.
+// ["ACTIVE"] for INPUT -> OUTPUT. A job that ended with a JCL or security
+// error never ran, so for it nothing was missed. A CANCELED job may have been
+// canceled before it ran (e.g. from Spoolify while still INPUT, which the next
+// poll is the first to see), so it is not flagged either.
+const LIFECYCLE = ["INPUT", "ACTIVE", "OUTPUT"];
+export function missedStatuses(previousStatus, job) {
+  const from = LIFECYCLE.indexOf(previousStatus);
+  const to = LIFECYCLE.indexOf(job.status);
+  if (from === -1 || to - from < 2) return [];
+  if (job.status === "OUTPUT" && /ERROR$|^CANCELED$/.test(job.returnCode ?? "")) return [];
+  return LIFECYCLE.slice(from + 1, to);
+}
+
+// extra: fields sent with this message only, such as missedStates.
+function send(job, extra = {}) {
   lastSeen.set(job.id, fingerprint(job));
-  const message = `data: ${JSON.stringify(job)}\n\n`;
+  const message = `data: ${JSON.stringify({ ...job, ...extra })}\n\n`;
   for (const client of clients) {
     client.write(message);
   }
@@ -37,7 +67,9 @@ async function pollForChanges() {
         if (isBaseline) {
           lastSeen.set(job.id, fingerprint(job));
         } else if (lastSeen.get(job.id) !== fingerprint(job)) {
-          send(job);
+          const previous = lastSeen.get(job.id)?.split("|")[0];
+          const missed = missedStatuses(previous, job);
+          send(job, missed.length > 0 ? { missedStates: missed } : {});
         }
       }
       isBaseline = false;
@@ -69,7 +101,8 @@ function startPolling() {
   });
 }
 
-// Reports a job this server changed without waiting for the next poll.
+// Reports a job this server changed without waiting for the next poll. The
+// server knows exactly what it did, so nothing is reported as missed.
 export function publishJob(job) {
   if (polling) send(job);
 }

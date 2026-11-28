@@ -275,6 +275,8 @@ Builds on the existing shapes in [docs/api.md](api.md); only additions/changes a
 
 Unchanged field-for-field from [docs/api.md](api.md), with one new required field on each: `environmentId`, replacing the implicit "the one mainframe this server talks to." `orgId` is derived from the authenticated user/API key and is never client-supplied.
 
+Phase 1 (FR-15) adds one optional field to job updates on `GET /api/stream` only: `missedStates`, the statuses a job passed through between two real-server polls without being seen (e.g. `["ACTIVE"]`). The mock never sets it, and `GET /api/jobs` never returns it. See [docs/api.md](api.md) §7.
+
 ### 9.6 AI explanation (ephemeral, not persisted by default)
 
 ```json

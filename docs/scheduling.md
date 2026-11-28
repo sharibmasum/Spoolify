@@ -18,3 +18,4 @@ Run saved JCL once at a set time, or repeatedly on a cron timetable, without a h
 - **Mock vs real ownership:** the real server requires login and stamps `owner` with the creator; the mock has no login, so `owner` is always `null` and fired jobs get the mock's default owner — same split as job submission.
 - A finished one-off (`runAt` set, already fired) can't be resumed; the UI only shows Pause/Resume for schedules that can still fire again.
 - **A one-off fires once even if that fire fails.** It records `lastError` and is disabled like a successful one-off; resuming it returns `409`, so create a new schedule to retry. Only recurring schedules "stay armed" after a failed fire.
+- **Chains poll at the live-update interval.** On the real server a running chain step checks its job every `JOB_POLL_MS` (default 1.5s, the same setting as `GET /api/stream`; see [api.md](api.md#running-the-real-server)). The mock checks every second.

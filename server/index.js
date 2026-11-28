@@ -8,7 +8,7 @@ import { createChainRouter } from "./routes/chain-routes.js";
 import { recordStatus, recordSubmitted } from "./lib/db.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
 import { createChainRunner } from "./lib/jobChains.js";
-import { handleStream, publishJob } from "./lib/job-stream.js";
+import { handleStream, POLL_MS, publishJob } from "./lib/job-stream.js";
 import { buildSession, HISTORY_SOURCE, toApiFile, toApiJob } from "./lib/mainframe.js";
 import { createScheduleRouter } from "./routes/schedule-routes.js";
 import { createScheduler } from "./lib/scheduler.js";
@@ -161,7 +161,7 @@ const chains = createChainRunner({
     return job;
   },
   // Matches the live job stream's poll interval.
-  pollMs: 5000,
+  pollMs: POLL_MS,
 });
 // Starting and canceling a chain needs a login, like submitting a job.
 app.use(createChainRouter(chains, { requireAuth }));
