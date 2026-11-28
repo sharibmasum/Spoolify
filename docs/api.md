@@ -43,7 +43,9 @@ It uses the same base URL and the same responses as the mock, with these differe
   the stream sees a job skip a status (for example `INPUT` straight to
   `OUTPUT`), that update carries `missedStates` (see "Subscribe to job
   changes"), so the gap is shown instead of silently dropped. Jobs ending in
-  `JCL ERROR` or `SEC ERROR` never run, so they are not flagged.
+  `JCL ERROR` or `SEC ERROR` never run, and a `CANCELED` job may have been
+  canceled before it ran (for example from Spoolify while still `INPUT`), so
+  none of these are flagged.
 - If the mainframe rejects the login, the stream sends `stream-stopped` and stops
   checking until the server restarts, so that retries cannot lock the account.
 - Job history only learns a job's new status when the server sees that job:

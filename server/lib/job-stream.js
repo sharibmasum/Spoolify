@@ -33,13 +33,15 @@ const fingerprint = (job) => `${job.status}|${job.returnCode}`;
 // A job runs INPUT -> ACTIVE -> OUTPUT. Returns the statuses a job must have
 // passed through between two polls without either poll seeing them, e.g.
 // ["ACTIVE"] for INPUT -> OUTPUT. A job that ended with a JCL or security
-// error never ran, so for it nothing was missed.
+// error never ran, so for it nothing was missed. A CANCELED job may have been
+// canceled before it ran (e.g. from Spoolify while still INPUT, which the next
+// poll is the first to see), so it is not flagged either.
 const LIFECYCLE = ["INPUT", "ACTIVE", "OUTPUT"];
 export function missedStatuses(previousStatus, job) {
   const from = LIFECYCLE.indexOf(previousStatus);
   const to = LIFECYCLE.indexOf(job.status);
   if (from === -1 || to - from < 2) return [];
-  if (job.status === "OUTPUT" && /ERROR$/.test(job.returnCode ?? "")) return [];
+  if (job.status === "OUTPUT" && /ERROR$|^CANCELED$/.test(job.returnCode ?? "")) return [];
   return LIFECYCLE.slice(from + 1, to);
 }
 

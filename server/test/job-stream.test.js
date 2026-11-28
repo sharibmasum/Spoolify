@@ -149,21 +149,36 @@ describe("missedStates", () => {
     ]);
   });
 
-  it("is not set for a change this server made itself, such as a cancel", async () => {
+  it("is not set for a job canceled before it ran", async () => {
+    // DELETE /api/jobs/:id cancels on z/OSMF and does not publish, so the next
+    // poll is the first to see the job at OUTPUT.
+    const stream = await loadStream();
+    const client = connect(stream);
+    jobAt(100, "INPUT");
+    jobAt(2000, "OUTPUT", "CANCELED");
+    await advance(6000);
+
+    expect(statuses(client.events)).toEqual([
+      ["INPUT", null, undefined],
+      ["OUTPUT", "CANCELED", undefined],
+    ]);
+  });
+
+  it("is not set for a change this server published itself", async () => {
     const stream = await loadStream();
     const client = connect(stream);
     jobAt(100, "INPUT");
     await advance(2000);
 
-    const canceled = { id: "SHORT-JOB00042", jobId: "JOB00042", jobName: "SHORT", name: "SHORT", owner: "Z12345", status: "OUTPUT", returnCode: "CANCELED" };
-    stream.publishJob(canceled);
-    jobAt(0, "OUTPUT", "CANCELED");
+    const done = { id: "SHORT-JOB00042", jobId: "JOB00042", jobName: "SHORT", name: "SHORT", owner: "Z12345", status: "OUTPUT", returnCode: "CC 0000" };
+    stream.publishJob(done);
+    jobAt(0, "OUTPUT", "CC 0000");
     await advance(6000);
 
-    // One OUTPUT event (from the cancel itself), not flagged, and not repeated by the next poll.
+    // One OUTPUT event (from publishJob), not flagged, and not repeated by the next poll.
     expect(statuses(client.events)).toEqual([
       ["INPUT", null, undefined],
-      ["OUTPUT", "CANCELED", undefined],
+      ["OUTPUT", "CC 0000", undefined],
     ]);
   });
 
@@ -201,7 +216,7 @@ describe("missedStates", () => {
     ["ACTIVE", "OUTPUT", "CC 0000", []],
     ["INPUT", "OUTPUT", "CC 0000", ["ACTIVE"]],
     ["INPUT", "OUTPUT", "ABEND S0C7", ["ACTIVE"]],
-    ["INPUT", "OUTPUT", "CANCELED", ["ACTIVE"]],
+    ["INPUT", "OUTPUT", "CANCELED", []],
     ["INPUT", "OUTPUT", "JCL ERROR", []],
     ["INPUT", "OUTPUT", "SEC ERROR", []],
     [undefined, "OUTPUT", "CC 0000", []],

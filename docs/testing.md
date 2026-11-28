@@ -20,7 +20,7 @@ cd server && npm install && npm test
 |---|---|
 | `test/scheduler.test.js` | `/api/schedules` (create/list/get/pause/resume/delete/history, every documented `400`/`404`/`409`/`415`), firing of cron and one-off schedules, `lastError` set/clear, and restart re-arming (SPOOL-27) |
 | `test/chains.test.js` | `/api/chains` (start/list/get/cancel/history, every documented `400`/`404`/`409`/`415`), step transitions `pending`→`running`→`succeeded`/`failed`→`skipped` tail, the `CC 0004` pass threshold for every return-code kind, submit and lookup failures (401/404 stop without retry), the 30-minute step timeout, cancel leaving the running job to finish, and restart marking running chains failed (SPOOL-28) |
-| `test/job-stream.test.js` | Gate H2 controlled test for the real server's `GET /api/stream` (SPOOL-33): a 4-second `INPUT`→`ACTIVE`→`OUTPUT` job is seen status by status, each within 2s, at every start offset in the poll cycle; at the old 5s interval the skipped `ACTIVE` is reported as `missedStates`; JCL errors, the server's own changes (cancel) and failed polls; `JOB_POLL_MS` parsing; the 401 stream stop |
+| `test/job-stream.test.js` | Gate H2 controlled test for the real server's `GET /api/stream` (SPOOL-33): a 4-second `INPUT`→`ACTIVE`→`OUTPUT` job is seen status by status, each within 2s, at every start offset in the poll cycle; at the old 5s interval the skipped `ACTIVE` is reported as `missedStates`; JCL errors and canceled jobs (not flagged), changes the server published itself, and failed polls; `JOB_POLL_MS` parsing; the 401 stream stop |
 
 ## Patterns
 
