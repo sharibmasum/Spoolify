@@ -6,9 +6,10 @@ Automated tests for FR-14 (PRD §6). They run with no mainframe, no `.env` and n
 
 ```bash
 cd server && npm install && npm test
+cd web && npm install && npm test
 ```
 
-`npm test` runs `vitest run` once. `npx vitest` (no `run`) watches files and re-runs on change.
+`npm test` runs `vitest run` once in each package. `npx vitest` (no `run`) watches files and re-runs on change.
 
 ## Layout
 ### Browser smoke tests
@@ -40,12 +41,26 @@ chain, and cron schedule creation. The `web-smoke` job in
 | `test/job-stream.test.js` | Gate H2 controlled test for the real server's `GET /api/stream` (SPOOL-33): a 4-second `INPUT`→`ACTIVE`→`OUTPUT` job is seen status by status, each within 2s, at every start offset in the poll cycle; at the old 5s interval the skipped `ACTIVE` is reported as `missedStates`; JCL errors and canceled jobs (not flagged), changes the server published itself, and failed polls; `JOB_POLL_MS` parsing; the 401 stream stop |
 | `test/history.test.js` | `/api/history` list/get/delete (docs/api.md §§8–10): every query parameter (`owner`/`status` exact, `name` substring, all case-insensitive; `from`/`to` as a whole UTC day vs. an exact date-time, with offsets and milliseconds; `archived`), all of them AND-combined, newest-first order, unknown/repeated/invalid parameters `400`, `jcl` only on get, `404`s including another server's rows, and delete leaving the live job alone (end to end on the real mock server) (SPOOL-35) |
 | `test/history-retention.test.js` | The retention policy (SPOOL-34): the default 500-row limit archives instead of deleting, archived rows stay listable/readable/deletable, `HISTORY_MAX_ROWS` and `HISTORY_MAX_AGE_DAYS` (alone, together, `0` = off), per-server limits, changing a limit across a restart, and invalid values stopping startup (SPOOL-35) |
+| `test/api.test.js` | Job/auth endpoint coverage against the mock server (SPOOL-29): submit (valid JCL and every `400`/`413`/`415` input error), job listing filters and unknown-parameter rejection, `GET /api/jobs/:id` incl. `404`, spool file list/read for normal and failed-job diagnostics, cancel on active/finished/missing jobs, the SSE `connected`/heartbeat sequence, `createJobStream`'s rejected-mainframe-login path with an injected 401, and the production login/logout/`/api/me`/write-authorization handlers over HTTP with a temporary user (no mainframe request made) |
+
+### Web component tests
+
+```bash
+cd web && npm test
+```
+
+Vitest + jsdom + React Testing Library, run against component-level fixtures (no mock server):
+
+| Suite | Covers |
+|---|---|
+| `web/src/components/JclEditor.test.jsx` | CodeMirror template insertion from `web/src/lib/jclTemplates.js` and JCL syntax token assignment from `web/src/lib/jclLanguage.js` for a representative sample (JOB/EXEC/DD statements, comments) (SPOOL-30) |
+| `web/src/components/OutputViewer.test.jsx` | Spool output rendering (`GET /api/jobs/:id/files/:fileId` shape) for a normal `JESMSGLG`-style file and a failed job's diagnostic output (SPOOL-30) |
 
 ## Patterns
 
 - **One "server" per test.** `startServer()` in `scheduler.test.js` builds a scheduler + router over a unique `source` string. Rows are filtered by `source` (the same way the mock and real servers keep apart), so tests share one database file without seeing each other's data.
 - **Fake submit.** `submit` is a `vi.fn` that records the job in history like the servers' real submit path and returns a job in the shared shape. Set `submit.failWith = "message"` to make fires reject.
-- **Fake z/OSMF (stream).** `job-stream.test.js` replaces `@zowe/zos-jobs-for-zowe-sdk` with `vi.mock`, so `GetJobs.getJobsByParameters` returns a list the test changes on a timer (`jobAt(t, status)`). It re-imports `lib/job-stream.js` per test (`vi.resetModules`) because the poll interval and the stream's state are module-level.
+- **Fake z/OSMF (stream).** `job-stream.test.js` replaces `@zowe/zos-jobs-for-zowe-sdk` with `vi.mock`, so `GetJobs.getJobsByParameters` returns a list the test changes on a timer (`jobAt(t, status)`). It re-imports `lib/job-stream.js` per test (`vi.resetModules`) because the poll interval and the module-level `handleStream`/`publishJob` singleton are built from `createJobStream()` at import time. `api.test.js` instead calls `createJobStream({ getJobs, record, pollMs, heartbeatMs })` directly with injected dependencies, so it can drive the rejected-login path without `vi.mock` or waiting out the real poll/heartbeat interval.
 - **Fake mainframe (chains).** `chains.test.js` keeps its own job map: each submitted job goes `INPUT` → `ACTIVE` → `OUTPUT` after `RUN_MS` (3 s of fake time), ending with the step's `result` (`"CC 0008"`, `"JCL ERROR"`, `"NONE"` for no return code, or `"HELD"` to never finish). Set `getJob.failWith` to an error (with a `status` to make it fatal) to fail lookups.
 - **Fake time.** `vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })`. node-cron uses global timers and `Date`, so cron schedules fire under fake time. Leave `setImmediate`/`nextTick` real, or supertest's requests hang. Use `vi.advanceTimersByTimeAsync` (not the sync version) so the async `fire()` settles before you assert.
 - **Env read at import (history retention).** `lib/db.js` reads `HISTORY_MAX_ROWS`/`HISTORY_MAX_AGE_DAYS` once when imported, so `history-retention.test.js` sets them, calls `vi.resetModules()` and re-imports `lib/db.js` per test. Each import opens the same test database file; pass an earlier server's `source` to `startServer(env, source)` to simulate a restart with new limits.
@@ -57,4 +72,4 @@ chain, and cron schedule creation. The `web-smoke` job in
 - When a test passes on its first run, break the code it covers once to see it fail. The scheduler suite was checked this way against: `lastError` not cleared, no `409`, missed one-off not fired on restart, cron catching up on restart, and pause not stopping. The chain suite was checked against: a `CC 0008` pass threshold, a 60-minute or missing timeout, restart doing nothing or leaving the step `running`, cancel not stopping the next step or being overwritten by the step's result, and retrying a 401/404 lookup. The history suites were checked against: deleting past the row limit instead of archiving, `to=<date>` not covering the whole day, the `archived` filter ignored, the age limit ignored, and `name` matching exactly instead of as a substring.
 - **Stray `401`/`404` on macOS.** `request(app)` listens on every interface but connects to `127.0.0.1`, so a request can reach another process that holds the same port number on IPv4 (a dev server, another test worker). It shows up as roughly 1 failed run in 25 across any suite. The history suites avoid it with a `serve(app)` helper that listens on `127.0.0.1` itself; the older suites still use `request(app)`.
 - Fake-timer ordering matters: a job's finish timer and the chain's poll timer can land on the same millisecond. Assert on states just *before* a boundary (`RUN_MS - 1`), not exactly on it.
-- CI wiring (running `npm test` on every PR) is RA-02, not in place yet.
+- CI wiring for `npm test` (server and web unit/component suites) on every PR is RA-02, not in place yet — only the `web-smoke` Playwright job in `.github/workflows/test.yml` currently runs in CI.

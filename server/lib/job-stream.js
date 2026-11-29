@@ -18,14 +18,8 @@ export function pollInterval(value = process.env.JOB_POLL_MS) {
 
 export const POLL_MS = pollInterval();
 const HEARTBEAT_MS = 15000;
-const STREAM_STOPPED_EVENT = `event: stream-stopped\ndata: ${JSON.stringify({
-  error: "Mainframe login failed. Live updates are stopped until the server restarts.",
-})}\n\n`;
-
-const clients = new Set();
-const lastSeen = new Map();
-let polling = false;
-let authFailed = false;
+const STOPPED_MESSAGE = "Mainframe login failed. Live updates are stopped until the server restarts.";
+const STREAM_STOPPED_EVENT = `event: stream-stopped\ndata: ${JSON.stringify({ error: STOPPED_MESSAGE })}\n\n`;
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const fingerprint = (job) => `${job.status}|${job.returnCode}`;
@@ -45,87 +39,104 @@ export function missedStatuses(previousStatus, job) {
   return LIFECYCLE.slice(from + 1, to);
 }
 
-// extra: fields sent with this message only, such as missedStates.
-function send(job, extra = {}) {
-  lastSeen.set(job.id, fingerprint(job));
-  const message = `data: ${JSON.stringify({ ...job, ...extra })}\n\n`;
-  for (const client of clients) {
-    client.write(message);
+// Dependencies and timing are injectable so the stream's polling and failure
+// behavior can be tested without connecting to a mainframe.
+export function createJobStream({
+  getJobs = () => GetJobs.getJobsByParameters(buildSession(), {}),
+  mapJob = toApiJob,
+  record = (job) => recordStatus(job, HISTORY_SOURCE),
+  pollMs = POLL_MS,
+  heartbeatMs = HEARTBEAT_MS,
+} = {}) {
+  const clients = new Set();
+  const lastSeen = new Map();
+  let polling = false;
+  let authFailed = false;
+
+  // extra: fields sent with this message only, such as missedStates.
+  function send(job, extra = {}) {
+    lastSeen.set(job.id, fingerprint(job));
+    const message = `data: ${JSON.stringify({ ...job, ...extra })}\n\n`;
+    for (const client of clients) client.write(message);
+    record(job);
   }
-  recordStatus(job, HISTORY_SOURCE);
-}
 
-// z/OSMF cannot push changes, so this polls only while someone is listening.
-async function pollForChanges() {
-  let isBaseline = true;
-  let lastError = null;
+  // z/OSMF cannot push changes, so this polls only while someone is listening.
+  async function pollForChanges() {
+    let isBaseline = true;
+    let lastError = null;
 
-  while (clients.size > 0) {
-    try {
-      const jobs = (await GetJobs.getJobsByParameters(buildSession(), {})).map(toApiJob);
-      for (const job of jobs) {
-        if (isBaseline) {
-          lastSeen.set(job.id, fingerprint(job));
-        } else if (lastSeen.get(job.id) !== fingerprint(job)) {
-          const previous = lastSeen.get(job.id)?.split("|")[0];
-          const missed = missedStatuses(previous, job);
-          send(job, missed.length > 0 ? { missedStates: missed } : {});
+    while (clients.size > 0) {
+      try {
+        const jobs = (await getJobs()).map(mapJob);
+        for (const job of jobs) {
+          if (isBaseline) {
+            lastSeen.set(job.id, fingerprint(job));
+          } else if (lastSeen.get(job.id) !== fingerprint(job)) {
+            const previous = lastSeen.get(job.id)?.split("|")[0];
+            const missed = missedStatuses(previous, job);
+            send(job, missed.length > 0 ? { missedStates: missed } : {});
+          }
         }
-      }
-      isBaseline = false;
-      lastError = null;
-    } catch (err) {
-      // Retrying a rejected password can lock the account, so stop until the
-      // server restarts, which is also the only way new credentials load.
-      if (Number(err.errorCode) === 401) {
-        authFailed = true;
-        console.error("Job stream stopped: mainframe login failed. Fix server/.env and restart.");
-        for (const client of clients) {
-          client.write(STREAM_STOPPED_EVENT);
+        isBaseline = false;
+        lastError = null;
+      } catch (err) {
+        // Retrying a rejected password can lock the account, so stop until the
+        // server restarts, which is also the only way new credentials load.
+        if (Number(err.errorCode) === 401) {
+          authFailed = true;
+          console.error("Job stream stopped: mainframe login failed. Fix server/.env and restart.");
+          for (const client of clients) client.write(STREAM_STOPPED_EVENT);
+          return;
         }
-        return;
+        if (err.message !== lastError) console.error(`Job stream poll failed: ${err.message}`);
+        lastError = err.message;
       }
-      if (err.message !== lastError) console.error(`Job stream poll failed: ${err.message}`);
-      lastError = err.message;
+      await wait(pollMs);
     }
-    await wait(POLL_MS);
   }
+
+  function startPolling() {
+    if (polling || authFailed) return;
+    polling = true;
+    pollForChanges().finally(() => {
+      polling = false;
+      lastSeen.clear();
+    });
+  }
+
+  // Reports a job this server changed without waiting for the next poll. The
+  // server knows exactly what it did, so nothing is reported as missed.
+  function publishJob(job) {
+    if (polling) send(job);
+  }
+
+  function handleStream(req, res) {
+    res.set({
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    res.flushHeaders();
+    res.write(": connected\n\n");
+    clients.add(res);
+    if (authFailed) res.write(STREAM_STOPPED_EVENT);
+    startPolling();
+
+    const heartbeat = setInterval(() => {
+      res.write(": heartbeat\n\n");
+    }, heartbeatMs);
+
+    req.on("close", () => {
+      clients.delete(res);
+      clearInterval(heartbeat);
+    });
+  }
+
+  return { handleStream, publishJob };
 }
 
-function startPolling() {
-  if (polling || authFailed) return;
-  polling = true;
-  pollForChanges().finally(() => {
-    polling = false;
-    lastSeen.clear();
-  });
-}
-
-// Reports a job this server changed without waiting for the next poll. The
-// server knows exactly what it did, so nothing is reported as missed.
-export function publishJob(job) {
-  if (polling) send(job);
-}
-
-export function handleStream(req, res) {
-  res.set({
-    "Content-Type": "text/event-stream",
-    "Cache-Control": "no-cache",
-    Connection: "keep-alive",
-    "X-Accel-Buffering": "no",
-  });
-  res.flushHeaders();
-  res.write(": connected\n\n");
-  clients.add(res);
-  if (authFailed) res.write(STREAM_STOPPED_EVENT);
-  startPolling();
-
-  const heartbeat = setInterval(() => {
-    res.write(": heartbeat\n\n");
-  }, HEARTBEAT_MS);
-
-  req.on("close", () => {
-    clients.delete(res);
-    clearInterval(heartbeat);
-  });
-}
+const jobStream = createJobStream();
+export const handleStream = jobStream.handleStream;
+export const publishJob = jobStream.publishJob;
