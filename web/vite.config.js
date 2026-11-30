@@ -3,6 +3,10 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  test: {
+    // Component tests live under src/; e2e/ is Playwright's own suite (test:e2e).
+    include: ["src/**/*.test.{js,jsx}"],
+  },
   server: {
     port: 5173,
     // Forward /api to the mock server (SPOOL-2) so the browser doesn't
