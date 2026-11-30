@@ -1,0 +1,43 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+
+vi.mock("../lib/api.js", () => ({
+  cancelJob: vi.fn(),
+  getJob: vi.fn(),
+  getSpoolFile: vi.fn(),
+  listSpoolFiles: vi.fn(),
+}));
+
+import { getSpoolFile, listSpoolFiles } from "../lib/api.js";
+import OutputViewer from "./OutputViewer.jsx";
+
+const file = { id: "1", ddName: "JESMSGLG", stepName: "JES2", procStep: null };
+const baseJob = {
+  id: "HELLO-JOB00001",
+  jobId: "JOB00001",
+  name: "HELLO",
+  owner: "TESTER",
+  status: "OUTPUT",
+  returnCode: "CC 0000",
+};
+
+describe("OutputViewer", () => {
+  afterEach(() => cleanup());
+  beforeEach(() => vi.resetAllMocks());
+
+  it.each([
+    ["normal spool output", baseJob, "$HASP395 HELLO ENDED - CC 0000"],
+    ["failed-job diagnostics", { ...baseJob, returnCode: "JCL ERROR" }, "IEFC452I JOB NOT RUN - JCL ERROR"],
+  ])("renders %s", async (_label, job, content) => {
+    listSpoolFiles.mockResolvedValue([file]);
+    getSpoolFile.mockResolvedValue({ ...file, content });
+
+    const { container } = render(<OutputViewer job={job} onJobUpdate={vi.fn()} onClose={vi.fn()} />);
+
+    expect(await screen.findByRole("tab", { name: "JESMSGLG" })).not.toBeNull();
+    await waitFor(() => expect(container.querySelector("[role=tabpanel]").textContent).toContain(content));
+    expect(listSpoolFiles).toHaveBeenCalledWith(job.id);
+    expect(getSpoolFile).toHaveBeenCalledWith(job.id, file.id);
+  });
+});
