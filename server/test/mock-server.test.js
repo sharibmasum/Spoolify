@@ -1,0 +1,347 @@
+import { spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import { createServer } from "node:net";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+
+// RA-01 (FR-14): the behaviors only the mock server has (mockResult,
+// mockStreamStopped), and a parity check that the mock and the real server
+// return the same job and history shapes for the same input, which is what
+// lets the UI not tell them apart (CLAUDE.md's dual-mode-backend rule).
+//
+// The mock runs as its own process, as in `npm run mock`. The real server
+// (index.js) runs in this process against a fake z/OSMF: only the Zowe SDK is
+// replaced, so its routes and toApiJob are the real code. dotenv is stubbed so
+// the test never reads server/.env.
+
+// docs/api.md "Shared job shape" and "History entry shape".
+const JOB_FIELDS = ["id", "jobId", "name", "owner", "status", "returnCode"];
+// docs/api.md "Running the real server": job objects also include jobName.
+const REAL_ONLY_JOB_FIELDS = ["jobName"];
+const HISTORY_FIELDS = [
+  ...JOB_FIELDS,
+  "historyId",
+  "submittedAt",
+  "finishedAt",
+  "chainId",
+  "chainStep",
+  "archivedAt",
+];
+// docs/api.md §1: the values mockResult accepts, and the default.
+const MOCK_RESULTS = ["CC 0000", "CC 0008", "JCL ERROR", "ABEND S0C7"];
+// Mock jobs go INPUT -> ACTIVE -> OUTPUT about 3 s apart.
+const MOCK_RUN_TIMEOUT_MS = 15000;
+
+// A fake z/OSMF: jobs keyed by JES ID, in z/OSMF's own field names.
+const zosmf = vi.hoisted(() => ({ jobs: new Map(), next: 70001 }));
+vi.mock("dotenv/config", () => ({}));
+vi.mock("@zowe/zos-jobs-for-zowe-sdk", () => ({
+  SubmitJobs: {
+    submitJcl: vi.fn(async (session, jcl) => {
+      const jobname = /^\/\/(\S+)\s+JOB/m.exec(jcl)[1].toUpperCase();
+      const job = { jobname, jobid: `JOB${zosmf.next++}`, owner: "Z99999", status: "INPUT", retcode: null };
+      zosmf.jobs.set(job.jobid, job);
+      return { ...job };
+    }),
+  },
+  GetJobs: {
+    getStatus: vi.fn(async (session, jobname, jobid) => ({ ...zosmf.jobs.get(jobid) })),
+    getJobsByParameters: vi.fn(async () => [...zosmf.jobs.values()].map((job) => ({ ...job }))),
+  },
+  CancelJobs: { cancelJob: vi.fn() },
+}));
+
+const serverDir = fileURLToPath(new URL("../", import.meta.url));
+let mockProcess;
+let mockUrl;
+let realUrl;
+let realCookie;
+
+async function freePort() {
+  const probe = createServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const { port } = probe.address();
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
+
+async function startMock() {
+  const port = await freePort();
+  mockUrl = `http://127.0.0.1:${port}`;
+  mockProcess = spawn(process.execPath, ["mock-server.js"], {
+    cwd: serverDir,
+    env: { ...process.env, MOCK_PORT: String(port), SPOOLIFY_DB: ":memory:" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  mockProcess.stderr.on("data", (chunk) => (output += chunk));
+  mockProcess.stdout.on("data", (chunk) => (output += chunk));
+  const started = new Promise((resolve, reject) => {
+    mockProcess.stdout.on("data", () => output.includes("Mock server running") && resolve());
+    mockProcess.once("exit", (code) => reject(new Error(`Mock server exited with ${code}. ${output}`)));
+  });
+  await Promise.race([
+    started,
+    new Promise((resolve, reject) => setTimeout(() => reject(new Error(`Mock server did not start. ${output}`)), 10000)),
+  ]);
+}
+
+// index.js listens as soon as it is imported and exports nothing, so the
+// port comes from PORT and readiness from /api/health.
+async function startReal() {
+  const port = await freePort();
+  realUrl = `http://127.0.0.1:${port}`;
+  Object.assign(process.env, {
+    PORT: String(port),
+    MAINFRAME_HOST: "zosmf.invalid",
+    MAINFRAME_USER: "Z99999",
+    MAINFRAME_PASSWORD: "unused",
+  });
+
+  const [{ default: bcrypt }, { saveUser }] = await Promise.all([import("bcryptjs"), import("../lib/db.js")]);
+  saveUser("TESTER", bcrypt.hashSync("parity-pass-123", 4));
+  await import("../index.js");
+
+  for (let tries = 0; ; tries += 1) {
+    try {
+      if ((await fetch(`${realUrl}/api/health`)).ok) break;
+    } catch {
+      if (tries > 50) throw new Error("Real server did not start");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  const login = await fetch(`${realUrl}/api/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: "tester", password: "parity-pass-123" }),
+  });
+  expect(login.status).toBe(200);
+  realCookie = login.headers.get("set-cookie").split(";")[0];
+}
+
+beforeAll(async () => {
+  await Promise.all([startMock(), startReal()]);
+}, 30000);
+
+afterAll(async () => {
+  if (mockProcess?.exitCode === null) {
+    const exited = once(mockProcess, "exit");
+    mockProcess.kill();
+    await exited;
+  }
+});
+
+async function getJson(url, init) {
+  const response = await fetch(url, init);
+  const body = await response.json();
+  expect(response.ok, `${init?.method ?? "GET"} ${url} returned ${response.status}: ${JSON.stringify(body)}`).toBe(true);
+  return body;
+}
+
+function submitToMock(body) {
+  return fetch(`${mockUrl}/api/jobs`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function waitForMockOutput(id) {
+  const deadline = Date.now() + MOCK_RUN_TIMEOUT_MS;
+  const seen = [];
+  for (;;) {
+    const job = await getJson(`${mockUrl}/api/jobs/${id}`);
+    if (seen.at(-1) !== job.status) seen.push(job.status);
+    if (job.status === "OUTPUT") return { job, seen };
+    if (Date.now() > deadline) throw new Error(`${id} did not reach OUTPUT; saw ${seen.join(" -> ")}`);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+// Reads an SSE response until `done(text)` is true or `ms` passes, then disconnects.
+async function readStream(url, ms, done = () => false) {
+  const response = await fetch(url);
+  expect(response.headers.get("content-type")).toMatch(/text\/event-stream/);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  const timeout = setTimeout(() => reader.cancel(), ms);
+  for (;;) {
+    const { value, done: ended } = await reader.read().catch(() => ({ done: true }));
+    if (ended) break;
+    text += decoder.decode(value);
+    if (done(text)) break;
+  }
+  clearTimeout(timeout);
+  await reader.cancel().catch(() => {});
+  return text;
+}
+
+const sorted = (keys) => [...keys].sort();
+const kind = (value) => (value === null ? "null" : typeof value);
+
+describe("mockResult on POST /api/jobs (mock only)", () => {
+  test.concurrent(
+    "no mockResult ends the job with the default CC 0000",
+    async () => {
+      const response = await submitToMock({ jcl: "//DEFRC JOB (ACCT)\n//S1 EXEC PGM=IEFBR14" });
+      expect(response.status).toBe(201);
+      const { job, seen } = await waitForMockOutput((await response.json()).id);
+      expect(seen).toEqual(["INPUT", "ACTIVE", "OUTPUT"]);
+      expect(job.returnCode).toBe("CC 0000");
+    },
+    MOCK_RUN_TIMEOUT_MS
+  );
+
+  test.concurrent.each(MOCK_RESULTS)(
+    "mockResult %s ends the job with that returnCode",
+    async (mockResult) => {
+      const response = await submitToMock({ jcl: "//RCJOB JOB (ACCT)\n//S1 EXEC PGM=IEFBR14", mockResult });
+      expect(response.status).toBe(201);
+      const submitted = await response.json();
+      expect(submitted.returnCode).toBeNull();
+
+      const { job, seen } = await waitForMockOutput(submitted.id);
+      expect(seen).toEqual(["INPUT", "ACTIVE", "OUTPUT"]);
+      expect(job.returnCode).toBe(mockResult);
+      // History records the same final code.
+      const [entry] = (await getJson(`${mockUrl}/api/history?name=RCJOB`)).filter((e) => e.id === submitted.id);
+      expect(entry.returnCode).toBe(mockResult);
+    },
+    MOCK_RUN_TIMEOUT_MS
+  );
+
+  test("an unknown mockResult is rejected with 400 and creates no job", async () => {
+    const response = await submitToMock({ jcl: "//BADRC JOB (ACCT)\n//S1 EXEC PGM=IEFBR14", mockResult: "CC 0004" });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe("Invalid mockResult");
+    expect(await getJson(`${mockUrl}/api/jobs?name=BADRC`)).toEqual([]);
+  });
+});
+
+describe("GET /api/stream?mockStreamStopped=true (mock only)", () => {
+  test("sends the same stream-stopped event as the real server's rejected mainframe login", async () => {
+    const mockText = await readStream(`${mockUrl}/api/stream?mockStreamStopped=true`, 5000, (text) =>
+      text.includes("event: stream-stopped")
+    );
+
+    // The real server's path: lib/job-stream.js after z/OSMF rejects the login.
+    const { createJobStream } = await import("../lib/job-stream.js");
+    let realText = "";
+    const request = new EventEmitter();
+    createJobStream({
+      getJobs: async () => {
+        throw Object.assign(new Error("Unauthorized"), { errorCode: 401 });
+      },
+      record: () => {},
+      pollMs: 1,
+      heartbeatMs: 60000,
+    }).handleStream(request, { set() {}, flushHeaders() {}, write: (chunk) => (realText += chunk) });
+    await vi.waitFor(() => expect(realText).toContain("event: stream-stopped"));
+    request.emit("close");
+
+    const event = (text) => text.split("\n\n").find((block) => block.startsWith("event: stream-stopped"));
+    expect(event(mockText)).toBeDefined();
+    expect(event(mockText)).toBe(event(realText));
+    expect(JSON.parse(event(mockText).split("data: ")[1]).error).toMatch(/Mainframe login failed/);
+  });
+
+  test("a stopped stream gets no job updates, while a normal stream does", async () => {
+    const stopped = readStream(`${mockUrl}/api/stream?mockStreamStopped=true`, 1500);
+    const normal = readStream(`${mockUrl}/api/stream`, 5000, (text) => text.includes('"name":"STOPPED"'));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await submitToMock({ jcl: "//STOPPED JOB (ACCT)\n//S1 EXEC PGM=IEFBR14" })).status).toBe(201);
+
+    expect(await normal).toContain('"name":"STOPPED"');
+    const stoppedText = await stopped;
+    expect(stoppedText).toContain("event: stream-stopped");
+    expect(stoppedText).not.toContain("data: {\"id\"");
+  });
+});
+
+describe("contract parity: mock and real server return the same shapes", () => {
+  const JCL = "//PARITY JOB (ACCT),'PARITY'\n//S1 EXEC PGM=IEFBR14";
+
+  // Fails, naming the field, if either side drops, renames or adds a field,
+  // or if a shared field's type differs between the two.
+  function expectSameJobShape(mockJob, realJob, label) {
+    expect(sorted(Object.keys(mockJob)), `${label}: mock job fields`).toEqual(sorted(JOB_FIELDS));
+    expect(sorted(Object.keys(realJob)), `${label}: real job fields`).toEqual(
+      sorted([...JOB_FIELDS, ...REAL_ONLY_JOB_FIELDS])
+    );
+    for (const field of JOB_FIELDS) {
+      expect(kind(realJob[field]), `${label}: type of ${field} (mock ${kind(mockJob[field])})`).toBe(
+        kind(mockJob[field])
+      );
+    }
+    expect(realJob.jobName, `${label}: real jobName must equal name`).toBe(realJob.name);
+  }
+
+  // The same input gives the same values, apart from the JES number each side
+  // assigns. docs/api.md "Running the real server": the real GET routes report
+  // the shared mainframe account as owner, so those pass sameOwner: false.
+  function expectSameJobValues(mockJob, realJob, label, { sameOwner = true } = {}) {
+    for (const job of [mockJob, realJob]) {
+      expect(job.jobId, `${label}: jobId format`).toMatch(/^JOB\d{5}$/);
+      expect(job.id, `${label}: id is name-jobId`).toBe(`${job.name}-${job.jobId}`);
+    }
+    const comparable = ({ name, owner, status, returnCode }) =>
+      sameOwner ? { name, owner, status, returnCode } : { name, status, returnCode };
+    expect(comparable(realJob), label).toEqual(comparable(mockJob));
+  }
+
+  test(
+    "submit, get, list and history agree for the same job, before and after it finishes",
+    async () => {
+      const mockSubmitted = await getJson(`${mockUrl}/api/jobs`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jcl: JCL, owner: "TESTER" }),
+      });
+      const realSubmitted = await getJson(`${realUrl}/api/jobs`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: realCookie },
+        body: JSON.stringify({ jcl: JCL }),
+      });
+      expectSameJobShape(mockSubmitted, realSubmitted, "POST /api/jobs");
+      expectSameJobValues(mockSubmitted, realSubmitted, "POST /api/jobs");
+      expect(mockSubmitted.status).toBe("INPUT");
+
+      // Finish both: the mock on its own timer, the fake z/OSMF by hand.
+      const { job: mockFinished } = await waitForMockOutput(mockSubmitted.id);
+      Object.assign(zosmf.jobs.get(realSubmitted.jobId), { status: "OUTPUT", retcode: "CC 0000" });
+      const realFinished = await getJson(`${realUrl}/api/jobs/${realSubmitted.id}`);
+      expectSameJobShape(mockFinished, realFinished, "GET /api/jobs/:id");
+      expectSameJobValues(mockFinished, realFinished, "GET /api/jobs/:id", { sameOwner: false });
+      expect(realFinished.returnCode).toBe("CC 0000");
+      expect(realFinished.owner, "real GET reports the mainframe account").toBe("Z99999");
+
+      const mockList = await getJson(`${mockUrl}/api/jobs?name=PARITY`);
+      const realList = await getJson(`${realUrl}/api/jobs?name=PARITY`);
+      expect(mockList.length, "mock list must not be empty, or nothing is compared").toBeGreaterThan(0);
+      expect(realList.length, "real list must not be empty, or nothing is compared").toBeGreaterThan(0);
+      expectSameJobShape(mockList[0], realList[0], "GET /api/jobs");
+      expectSameJobValues(mockList[0], realList[0], "GET /api/jobs", { sameOwner: false });
+
+      const [mockEntry] = (await getJson(`${mockUrl}/api/history?name=PARITY`)).filter(
+        (e) => e.id === mockSubmitted.id
+      );
+      const [realEntry] = (await getJson(`${realUrl}/api/history?name=PARITY`)).filter(
+        (e) => e.id === realSubmitted.id
+      );
+      expect(mockEntry, "mock history entry for the job").toBeDefined();
+      expect(realEntry, "real history entry for the job").toBeDefined();
+      expect(sorted(Object.keys(mockEntry)), "mock history entry fields").toEqual(sorted(HISTORY_FIELDS));
+      expect(sorted(Object.keys(realEntry)), "real history entry fields").toEqual(sorted(HISTORY_FIELDS));
+      for (const field of HISTORY_FIELDS) {
+        expect(kind(realEntry[field]), `history: type of ${field} (mock ${kind(mockEntry[field])})`).toBe(
+          kind(mockEntry[field])
+        );
+      }
+      const comparable = ({ name, owner, status, returnCode }) => ({ name, owner, status, returnCode });
+      expect(comparable(realEntry), "history values").toEqual(comparable(mockEntry));
+    },
+    MOCK_RUN_TIMEOUT_MS
+  );
+});
