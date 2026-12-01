@@ -174,7 +174,7 @@ The server listens on port 4000 and talks to z/OSMF through the Zowe SDK.
 |---|---|
 | `POST /api/jobs` | Submits the JCL in the JSON body's `jcl` field |
 | `GET /api/jobs` | Lists your jobs; can filter by `owner`, `name` and `status` |
-| `GET /api/stream` | Sends live job updates, checking the mainframe about every 5 seconds |
+| `GET /api/stream` | Sends live job updates, checking the mainframe every 1.5 seconds by default (`JOB_POLL_MS`) |
 | `GET /api/jobs/:id` | Returns the job's status, and its return code once it reaches `OUTPUT` |
 | `GET /api/jobs/:id/files` | Lists the job's spool files once it reaches `OUTPUT` |
 | `GET /api/jobs/:id/files/:fileId` | Returns one spool file's content |
