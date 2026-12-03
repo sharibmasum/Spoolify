@@ -3,13 +3,15 @@ import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import { CancelJobs, GetJobs, SubmitJobs } from "@zowe/zos-jobs-for-zowe-sdk";
-import { login, logout, me, requireAuth } from "./lib/auth.js";
+import { currentUser, login, logout, me, requireAuth } from "./lib/auth.js";
 import { createChainRouter } from "./routes/chain-routes.js";
 import { recordStatus, recordSubmitted } from "./lib/db.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
 import { createChainRunner } from "./lib/jobChains.js";
+import { createEnvironmentStore, ensureDefaultEnvironment, startHealthChecks } from "./lib/environments.js";
 import { handleStream, POLL_MS, publishJob } from "./lib/job-stream.js";
 import { buildSession, HISTORY_SOURCE, toApiFile, toApiJob } from "./lib/mainframe.js";
+import { createOrgRouter } from "./routes/org-routes.js";
 import { createScheduleRouter } from "./routes/schedule-routes.js";
 import { createScheduler } from "./lib/scheduler.js";
 
@@ -250,6 +252,11 @@ app.delete(
   })
 );
 
+// Organizations and environments (SPOOL-38). Job, schedule and chain routes still
+// use the one mainframe in server/.env until environment routing (CC-06) lands.
+const environments = createEnvironmentStore();
+app.use(createOrgRouter(environments, { currentUser }));
+
 app.get("/api/stream", handleStream);
 
 app.get("/api/health", (req, res) => {
@@ -269,4 +276,7 @@ app.listen(PORT, () => {
   console.log(`Spoolify server listening on port ${PORT}`);
   scheduler.start();
   chains.start();
+  ensureDefaultEnvironment(environments)
+    .catch((err) => console.error(`Could not create the default environment: ${err.message}`))
+    .finally(() => startHealthChecks(environments));
 });

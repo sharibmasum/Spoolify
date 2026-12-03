@@ -1,0 +1,137 @@
+import express from "express";
+import { EnvironmentError } from "../lib/environments.js";
+
+// Organizations and environments (SPOOL-38, PRD §9.1, §9.2, §10). Mounted by both
+// servers, each with its own store (environments.js, or the mock's in-memory one)
+// and its own currentUser(req), which returns { username, orgId, platformAdmin } or null.
+//
+// Until RBAC (CC-05) adds per-org roles, only platform admins create organizations
+// and register environments. Anyone else gets 404 for an organization that isn't
+// theirs, so the response doesn't reveal which organization IDs exist (NFR-03).
+
+const ORG_ID = /^org_[a-z0-9]{1,32}$/;
+const MAINFRAME_USER = /^[A-Z@#$][A-Z0-9@#$]{0,7}$/;
+const ORG_FIELDS = new Set(["name"]);
+const ENVIRONMENT_FIELDS = new Set(["name", "zosmfBaseUrl", "username", "password"]);
+
+const fail = (status, message) => {
+  throw new EnvironmentError(status, message);
+};
+
+function readBody(req, allowed) {
+  if (!req.is("application/json")) fail(415, "Content-Type must be application/json");
+  const body = req.body;
+  if (!body || typeof body !== "object" || Array.isArray(body)) fail(400, "Body must be a JSON object");
+  const unknown = Object.keys(body).find((key) => !allowed.has(key));
+  if (unknown) fail(400, `Unknown field: ${unknown}`);
+  return body;
+}
+
+function parseName(value, max) {
+  if (typeof value !== "string" || !value.trim() || value.trim().length > max) {
+    fail(400, `name must be a nonempty string of at most ${max} characters`);
+  }
+  return value.trim();
+}
+
+// Only an https origin: credentials are sent to it on every check.
+function parseBaseUrl(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    fail(400, "zosmfBaseUrl must be an https URL, e.g. https://zosmf.example.com:443");
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+    fail(400, "zosmfBaseUrl must be an https URL with only a host and optional port");
+  }
+  return url.origin;
+}
+
+function parseEnvironment(body) {
+  const username = typeof body.username === "string" ? body.username.trim().toUpperCase() : "";
+  if (!MAINFRAME_USER.test(username)) fail(400, "username must be a mainframe user ID of 1-8 characters");
+  if (typeof body.password !== "string" || !body.password || body.password.length > 100) {
+    fail(400, "password must be a nonempty string of at most 100 characters");
+  }
+  return {
+    name: parseName(body.name, 50),
+    zosmfBaseUrl: parseBaseUrl(body.zosmfBaseUrl),
+    username,
+    password: body.password,
+  };
+}
+
+const route = (handler) => async (req, res) => {
+  try {
+    await handler(req, res);
+  } catch (err) {
+    if (err instanceof EnvironmentError) {
+      if (err.status >= 500) console.error(err.message);
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    console.error(err);
+    res.status(500).json({ error: "Internal server error" });
+  }
+};
+
+export function createOrgRouter(store, { currentUser }) {
+  const router = express.Router();
+
+  function requireUser(req) {
+    const user = currentUser(req);
+    if (!user) fail(401, "Not logged in");
+    return user;
+  }
+
+  function requirePlatformAdmin(req) {
+    const user = requireUser(req);
+    if (!user.platformAdmin) fail(403, "Only a platform admin can do this");
+    return user;
+  }
+
+  // The organization in the path, if the user may see it.
+  function visibleOrg(req, user) {
+    const { id } = req.params;
+    const org = ORG_ID.test(id) && (user.platformAdmin || user.orgId === id) ? store.getOrganization(id) : null;
+    if (!org) fail(404, "Organization not found");
+    return org;
+  }
+
+  router.post(
+    "/api/orgs",
+    route((req, res) => {
+      requirePlatformAdmin(req);
+      const name = parseName(readBody(req, ORG_FIELDS).name, 100);
+      const org = store.createOrganization(name);
+      res.status(201).location(`/api/orgs/${org.id}`).json(org);
+    })
+  );
+
+  router.get(
+    "/api/orgs/:id",
+    route((req, res) => {
+      res.json(visibleOrg(req, requireUser(req)));
+    })
+  );
+
+  router.get(
+    "/api/orgs/:id/environments",
+    route((req, res) => {
+      const org = visibleOrg(req, requireUser(req));
+      res.json(store.listEnvironments(org.id));
+    })
+  );
+
+  router.post(
+    "/api/orgs/:id/environments",
+    route(async (req, res) => {
+      const org = visibleOrg(req, requirePlatformAdmin(req));
+      const environment = await store.createEnvironment(org.id, parseEnvironment(readBody(req, ENVIRONMENT_FIELDS)));
+      res.status(201).json(environment);
+    })
+  );
+
+  return router;
+}

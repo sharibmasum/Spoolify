@@ -22,6 +22,9 @@ export const HISTORY_MAX_ROWS = readLimit("HISTORY_MAX_ROWS", 500);
 // Rows submitted more than this many days ago are archived. Off by default.
 export const HISTORY_MAX_AGE_DAYS = readLimit("HISTORY_MAX_AGE_DAYS", 0);
 
+// The organization every pre-Phase 2 row, and every mock-server row, belongs to.
+export const DEFAULT_ORG_ID = "org_default";
+
 export const db = new Database(DB_PATH);
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
@@ -29,7 +32,7 @@ db.pragma("foreign_keys = ON");
 // Each entry runs once, in order, and PRAGMA user_version records how many have run.
 // To add a table (scheduler, login, ...), append an entry. Never edit one that has
 // already shipped: existing databases will not run it again.
-const MIGRATIONS = [
+export const MIGRATIONS = [
   // 1: job history. id is our own row ID, not the job's API ID: the mock restarts
   // its job numbers on every run and JES reuses job IDs, so api_id is not unique.
   `CREATE TABLE job_history (
@@ -118,6 +121,38 @@ const MIGRATIONS = [
   // archives a row instead of deleting it; null means the row is current.
   `ALTER TABLE job_history ADD COLUMN archived_at TEXT;
    CREATE INDEX job_history_source_archived ON job_history (source, archived_at);`,
+
+  // 6: organizations and environments (SPOOL-38, FR-17/18). Every existing row
+  // moves into one default organization, so a single-org install keeps working
+  // unchanged (NFR-01). org_id has no REFERENCES clause because SQLite can't add
+  // one with a non-null default; nothing deletes organizations. credentials is
+  // AES-256-GCM ciphertext (see environments.js), never returned by the API.
+  // The default organization's environment is added at real-server startup from
+  // server/.env, since its credentials can't be encrypted in SQL.
+  `CREATE TABLE organizations (
+     id TEXT PRIMARY KEY,
+     name TEXT NOT NULL,
+     created_at TEXT NOT NULL
+   );
+   INSERT INTO organizations (id, name, created_at)
+     VALUES ('${DEFAULT_ORG_ID}', 'Default', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+   CREATE TABLE environments (
+     id TEXT PRIMARY KEY,
+     org_id TEXT NOT NULL REFERENCES organizations (id),
+     name TEXT NOT NULL,
+     zosmf_base_url TEXT NOT NULL,
+     credentials TEXT NOT NULL,
+     status TEXT NOT NULL CHECK (status IN ('healthy', 'unreachable', 'auth_failed')),
+     last_checked_at TEXT NOT NULL,
+     failed_checks INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL,
+     UNIQUE (org_id, name)
+   );
+   ALTER TABLE users ADD COLUMN org_id TEXT NOT NULL DEFAULT '${DEFAULT_ORG_ID}';
+   ALTER TABLE users ADD COLUMN platform_admin INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE schedules ADD COLUMN org_id TEXT NOT NULL DEFAULT '${DEFAULT_ORG_ID}';
+   ALTER TABLE chains ADD COLUMN org_id TEXT NOT NULL DEFAULT '${DEFAULT_ORG_ID}';
+   ALTER TABLE job_history ADD COLUMN org_id TEXT NOT NULL DEFAULT '${DEFAULT_ORG_ID}';`,
 ];
 
 db.transaction(() => {
@@ -139,11 +174,15 @@ const safely = (label, fn) => (...args) => {
   }
 };
 
+// A row's organization is its owner's, looked up here so it is never taken from a
+// request (NFR-03). Owners with no user row (the mock has no logins) get the default.
+const OWNER_ORG = `COALESCE((SELECT org_id FROM users WHERE username = @owner), '${DEFAULT_ORG_ID}')`;
+
 const insertJob = db.prepare(
   `INSERT INTO job_history
-     (api_id, job_id, name, owner, status, return_code, jcl, source, submitted_at, schedule_id, chain_id, chain_step)
+     (api_id, job_id, name, owner, status, return_code, jcl, source, submitted_at, schedule_id, chain_id, chain_step, org_id)
    VALUES
-     (@id, @jobId, @name, @owner, @status, @returnCode, @jcl, @source, @now, @scheduleId, @chainId, @chainStep)`
+     (@id, @jobId, @name, @owner, @status, @returnCode, @jcl, @source, @now, @scheduleId, @chainId, @chainStep, ${OWNER_ORG})`
 );
 // Archives every current row older than the newest @limit current rows.
 const archivePastLimit = db.prepare(
@@ -275,8 +314,8 @@ export function listHistoryForSchedule(scheduleId, source) {
 // ---- Schedules (SPOOL-6). Rows are returned as stored; scheduler.js shapes them for the API.
 
 const insertScheduleStmt = db.prepare(
-  `INSERT INTO schedules (source, owner, name, jcl, cron_expression, run_at, enabled, created_at)
-   VALUES (@source, @owner, @name, @jcl, @cron, @runAt, 1, @now)`
+  `INSERT INTO schedules (source, owner, name, jcl, cron_expression, run_at, enabled, created_at, org_id)
+   VALUES (@source, @owner, @name, @jcl, @cron, @runAt, 1, @now, ${OWNER_ORG})`
 );
 
 export function insertSchedule({ owner = null, name, jcl, cron = null, runAt = null }, source) {
@@ -315,7 +354,8 @@ export function deleteSchedule(id, source) {
 // ---- Job chains (SPOOL-8). Rows are returned as stored; jobChains.js shapes them for the API.
 
 const insertChainStmt = db.prepare(
-  `INSERT INTO chains (id, source, owner, status, created_at) VALUES (@id, @source, @owner, 'running', @now)`
+  `INSERT INTO chains (id, source, owner, status, created_at, org_id)
+   VALUES (@id, @source, @owner, 'running', @now, ${OWNER_ORG})`
 );
 const insertChainStepStmt = db.prepare(
   `INSERT INTO chain_steps (chain_id, step, name, jcl, state) VALUES (@chainId, @step, @name, @jcl, 'pending')`
@@ -389,9 +429,68 @@ export function findUserByUsername(username) {
   return selectUser.get(username) ?? null;
 }
 
+const updateUserOrg = db.prepare(
+  `UPDATE users SET org_id = COALESCE(@orgId, org_id), platform_admin = COALESCE(@platformAdmin, platform_admin)
+   WHERE username = @username`
+);
+
 // Returns true if the user was created, false if an existing one was updated.
-export function saveUser(username, passwordHash) {
+// orgId and platformAdmin change only when given; a new user without an orgId
+// joins the default organization.
+export const saveUser = db.transaction((username, passwordHash, { orgId = null, platformAdmin = null } = {}) => {
+  if (orgId !== null && !getOrganization(orgId)) throw new Error(`No organization with id ${orgId}`);
   const existed = selectUser.get(username) !== undefined;
   upsertUser.run({ username, passwordHash, now: now() });
+  updateUserOrg.run({ username, orgId, platformAdmin: platformAdmin === null ? null : Number(platformAdmin) });
   return !existed;
+});
+
+// ---- Organizations and environments (SPOOL-38). Rows are returned as stored;
+// environments.js shapes them for the API and owns the credentials column.
+
+export function insertOrganization({ id, name }) {
+  db.prepare("INSERT INTO organizations (id, name, created_at) VALUES (?, ?, ?)").run(id, name, now());
+  return getOrganization(id);
+}
+
+export function getOrganization(id) {
+  return db.prepare("SELECT * FROM organizations WHERE id = ?").get(id) ?? null;
+}
+
+// fields: id, orgId, name, zosmfBaseUrl, credentials (already encrypted), status, checkedAt.
+export function insertEnvironment(fields) {
+  db.prepare(
+    `INSERT INTO environments
+       (id, org_id, name, zosmf_base_url, credentials, status, last_checked_at, failed_checks, created_at)
+     VALUES (@id, @orgId, @name, @zosmfBaseUrl, @credentials, @status, @checkedAt,
+       CASE WHEN @status = 'healthy' THEN 0 ELSE 1 END, @checkedAt)`
+  ).run(fields);
+  return getEnvironment(fields.id);
+}
+
+export function getEnvironment(id) {
+  return db.prepare("SELECT * FROM environments WHERE id = ?").get(id) ?? null;
+}
+
+export function findEnvironmentByName(orgId, name) {
+  return db.prepare("SELECT * FROM environments WHERE org_id = ? AND name = ?").get(orgId, name) ?? null;
+}
+
+export function listEnvironments(orgId) {
+  return db.prepare("SELECT * FROM environments WHERE org_id = ? ORDER BY created_at, id").all(orgId);
+}
+
+export function listAllEnvironments() {
+  return db.prepare("SELECT * FROM environments ORDER BY id").all();
+}
+
+// Records one health check: a healthy result resets the failure count, any other adds one.
+export function recordEnvironmentCheck(id, status) {
+  db.prepare(
+    `UPDATE environments
+     SET status = @status, last_checked_at = @now,
+         failed_checks = CASE WHEN @status = 'healthy' THEN 0 ELSE failed_checks + 1 END
+     WHERE id = @id`
+  ).run({ id, status, now: now() });
+  return getEnvironment(id);
 }

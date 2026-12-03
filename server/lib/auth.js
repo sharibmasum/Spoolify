@@ -83,3 +83,13 @@ export function requireAuth(req, res, next) {
   req.username = session.username;
   next();
 }
+
+// The logged-in user's organization and platform-admin flag, read fresh from the
+// database on each call so a change made with seed-user applies at once.
+// Returns { username, orgId, platformAdmin }, or null when not logged in.
+export function currentUser(req) {
+  const session = sessionFor(req);
+  const user = session ? findUserByUsername(session.username) : null;
+  if (!user) return null;
+  return { username: user.username, orgId: user.org_id, platformAdmin: user.platform_admin === 1 };
+}

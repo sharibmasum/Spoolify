@@ -1,11 +1,13 @@
 import express from "express";
 import cookieParser from "cookie-parser";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mockJobs } from "../web/src/lib/mockJobs.js";
 import { createChainRouter } from "./routes/chain-routes.js";
-import { recordStatus, recordSubmitted } from "./lib/db.js";
+import { DEFAULT_ORG_ID, recordStatus, recordSubmitted } from "./lib/db.js";
+import { EnvironmentError } from "./lib/environments.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
 import { createChainRunner } from "./lib/jobChains.js";
+import { createOrgRouter } from "./routes/org-routes.js";
 import { createScheduleRouter } from "./routes/schedule-routes.js";
 import { createScheduler } from "./lib/scheduler.js";
 import { SESSION_COOKIE, normalizeUsername } from "./lib/auth.js";
@@ -51,6 +53,60 @@ app.get("/api/me", (req, res) => {
   if (!username) return res.status(401).json({ error: "Not logged in" });
   res.json({ username });
 });
+
+// Organizations and environments (SPOOL-38), kept in memory like the mock's jobs.
+// Every mock login is a platform admin in the default organization, which starts
+// with one environment, as a migrated real install does. Environments are always
+// healthy and their credentials are checked for shape, then dropped.
+const startedAt = new Date().toISOString();
+const mockOrgs = new Map([[DEFAULT_ORG_ID, { id: DEFAULT_ORG_ID, name: "Default", createdAt: startedAt }]]);
+const mockEnvironments = [
+  {
+    id: "env_default",
+    orgId: DEFAULT_ORG_ID,
+    name: "default",
+    zosmfBaseUrl: "https://zosmf.mock.invalid",
+    status: "healthy",
+    lastCheckedAt: startedAt,
+  },
+];
+const mockId = (prefix) => `${prefix}_${randomBytes(4).toString("hex")}`;
+
+app.use(
+  createOrgRouter(
+    {
+      createOrganization(name) {
+        const org = { id: mockId("org"), name, createdAt: new Date().toISOString() };
+        mockOrgs.set(org.id, org);
+        return org;
+      },
+      getOrganization: (id) => mockOrgs.get(id) ?? null,
+      listEnvironments: (orgId) => mockEnvironments.filter((env) => env.orgId === orgId),
+      async createEnvironment(orgId, { name, zosmfBaseUrl }) {
+        if (mockEnvironments.some((env) => env.orgId === orgId && env.name === name)) {
+          throw new EnvironmentError(409, `This organization already has an environment named ${name}`);
+        }
+        const env = {
+          id: mockId("env"),
+          orgId,
+          name,
+          zosmfBaseUrl,
+          status: "healthy",
+          lastCheckedAt: new Date().toISOString(),
+        };
+        mockEnvironments.push(env);
+        return env;
+      },
+    },
+    {
+      currentUser(req) {
+        const token = req.cookies?.[SESSION_COOKIE];
+        const username = token ? mockSessions.get(token) : undefined;
+        return username ? { username, orgId: DEFAULT_ORG_ID, platformAdmin: true } : null;
+      },
+    }
+  )
+);
 
 // Copy seed data so this server can change it independently.
 const jobs = new Map(mockJobs.map((job) => [job.id, { ...job }]));
