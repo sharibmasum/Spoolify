@@ -1,0 +1,107 @@
+import { hasRole } from "./auth.js";
+import { DEFAULT_ENVIRONMENT_ID, DEFAULT_ORG_ID } from "./db.js";
+
+// Environment routing (SPOOL-40, FR-20, PRD §9.5). Every job, schedule, chain and
+// history route works inside one environment: the one the request names with
+// environmentId (in the JSON body or the query string), or, when it names none,
+// the only environment of the caller's organization. docs/environments.md has
+// the rules; this file is where they are enforced, for both servers.
+//
+// store: { getEnvironment(id), listEnvironments(orgId) }, each returning the
+// PRD §9.2 shape (only id and orgId are used). currentUser(req): as in auth.js.
+
+const ENVIRONMENT_ID = /^env_[a-z0-9]{1,32}$/;
+
+class ScopeError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const fail = (status, message) => {
+  throw new ScopeError(status, message);
+};
+
+// A real server whose default organization has no environment yet (no
+// SPOOLIFY_SECRET_KEY, so server/.env was never registered) still has the
+// env_default that migration 8 gave its old rows. History, schedules and chains
+// stay readable there; job routes report the missing environment (mainframe.js).
+const UNREGISTERED_DEFAULT = { id: DEFAULT_ENVIRONMENT_ID, orgId: DEFAULT_ORG_ID };
+
+export function createEnvironmentScope({ store, currentUser }) {
+  function environmentsOf(orgId) {
+    const environments = store.listEnvironments(orgId);
+    return environments.length === 0 && orgId === DEFAULT_ORG_ID ? [UNREGISTERED_DEFAULT] : environments;
+  }
+
+  function findEnvironment(id) {
+    const environment = store.getEnvironment(id);
+    if (environment) return environment;
+    return id === DEFAULT_ENVIRONMENT_ID ? environmentsOf(DEFAULT_ORG_ID).find((env) => env.id === id) : undefined;
+  }
+
+  // Without a login, only the default organization's environments are visible,
+  // as they were before organizations existed (NFR-01). Anyone else's is 404,
+  // not 403, so environment IDs can't be probed (NFR-03).
+  function canSee(user, environment) {
+    if (!user) return environment.orgId === DEFAULT_ORG_ID;
+    return user.platformAdmin || Object.hasOwn(user.roles, environment.orgId);
+  }
+
+  function requestedId(req) {
+    const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : null;
+    const value = body?.environmentId ?? req.query.environmentId;
+    // Routers check bodies for unknown fields; this one has been handled.
+    if (body) delete body.environmentId;
+    if (value === undefined) return undefined;
+    if (typeof value !== "string") fail(400, "environmentId must be a string");
+    return value;
+  }
+
+  function resolve(req, user) {
+    const id = requestedId(req);
+    if (id !== undefined) {
+      const environment = ENVIRONMENT_ID.test(id) ? findEnvironment(id) : undefined;
+      if (!environment || !canSee(user, environment)) fail(404, "Environment not found");
+      return environment;
+    }
+    const environments = environmentsOf(user ? user.orgId : DEFAULT_ORG_ID);
+    if (environments.length === 0) {
+      fail(409, "Your organization has no environment yet. An admin registers one with POST /api/orgs/:id/environments.");
+    }
+    if (environments.length > 1) {
+      fail(400, "environmentId is required: your organization has more than one environment");
+    }
+    return environments[0];
+  }
+
+  // Middleware. Sets req.environment to { id, orgId }. With minRole, the caller
+  // must be logged in (401) and hold at least that role in the environment's
+  // organization (403); req.username is then set for the handler, as the owner
+  // of what it creates. Without minRole, anyone who can see the environment passes.
+  return function scope(minRole = null) {
+    return (req, res, next) => {
+      try {
+        const user = currentUser(req);
+        if (minRole && !user) fail(401, "Not logged in");
+        const { id, orgId } = resolve(req, user);
+        if (minRole && !hasRole(user.roles[orgId], minRole)) {
+          fail(403, `This needs the ${minRole} role in this environment's organization`);
+        }
+        req.environment = { id, orgId };
+        if (minRole) req.username = user.username;
+        next();
+      } catch (err) {
+        if (!(err instanceof ScopeError)) return next(err);
+        res.status(err.status).json({ error: err.message });
+      }
+    };
+  };
+}
+
+// For routers mounted without a scope (unit tests): the default environment.
+export function defaultEnvironment(req, res, next) {
+  req.environment = { id: DEFAULT_ENVIRONMENT_ID, orgId: DEFAULT_ORG_ID };
+  next();
+}

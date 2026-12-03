@@ -3,13 +3,14 @@ import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import { CancelJobs, GetJobs, SubmitJobs } from "@zowe/zos-jobs-for-zowe-sdk";
-import { currentUser, login, logout, me, requireRole } from "./lib/auth.js";
+import { currentUser, login, logout, me } from "./lib/auth.js";
 import { createChainRouter } from "./routes/chain-routes.js";
 import { recordStatus, recordSubmitted, setMemberRole } from "./lib/db.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
 import { createChainRunner } from "./lib/jobChains.js";
+import { createEnvironmentScope } from "./lib/environment-scope.js";
 import { createEnvironmentStore, ensureDefaultEnvironment, startHealthChecks } from "./lib/environments.js";
-import { handleStream, POLL_MS, publishJob } from "./lib/job-stream.js";
+import { createEnvironmentStreams, POLL_MS } from "./lib/job-stream.js";
 import { buildSession, HISTORY_SOURCE, toApiFile, toApiJob } from "./lib/mainframe.js";
 import { createOrgRouter } from "./routes/org-routes.js";
 import { createScheduleRouter } from "./routes/schedule-routes.js";
@@ -20,11 +21,19 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
-// Every route that changes jobs, schedules, chains or history needs an operator
-// (or admin) of the user's organization (SPOOL-39, FR-19); reads stay open.
-const requireOperator = requireRole("operator");
 
-app.use(createHistoryRouter(HISTORY_SOURCE, { requireWrite: requireOperator }));
+// Every job, schedule, chain and history route works in one environment, and
+// only sees and runs things there (SPOOL-40, FR-20; lib/environment-scope.js).
+// Routes that change things need an operator (or admin) of that environment's
+// organization (SPOOL-39, FR-19). Reads need no login for the default
+// organization's environment, as before organizations existed (NFR-01).
+const environments = createEnvironmentStore();
+const scope = createEnvironmentScope({ store: environments, currentUser });
+const read = scope();
+const write = scope("operator");
+const { handleStream, publishJob } = createEnvironmentStreams();
+
+app.use(createHistoryRouter(HISTORY_SOURCE, { read, write }));
 
 app.post("/api/login", login);
 app.post("/api/logout", logout);
@@ -36,7 +45,8 @@ const PORT = process.env.PORT || 4000;
 const JOB_REF = /^(?:([A-Z@#$][A-Z0-9@#$]{0,7})-)?([A-Z0-9]{1,8})$/;
 const JOB_STATEMENT = /^\/\/\S+\s+JOB(\s|$)/m;
 const VALID_OWNER = /^[A-Z@#$][A-Z0-9@#$]{0,7}$/;
-const LIST_FILTERS = new Set(["owner", "name", "status"]);
+// environmentId is read by the environment scope, not here.
+const LIST_FILTERS = new Set(["owner", "name", "status", "environmentId"]);
 const JOB_STATUSES = ["INPUT", "ACTIVE", "OUTPUT"];
 
 class HttpError extends Error {
@@ -93,7 +103,7 @@ function toHttpError(err) {
   const zosmf = parseZosmfError(err);
 
   if (zosmfStatus === 401) {
-    return new HttpError(401, "Mainframe authentication failed: check MAINFRAME_USER and MAINFRAME_PASSWORD.");
+    return new HttpError(401, "Mainframe authentication failed: check this environment's mainframe user and password.");
   }
   // z/OSMF reports an unknown job as HTTP 400, category 6, reason 10.
   if (zosmfStatus === 404 || (zosmf?.category === 6 && zosmf?.reason === 10)) {
@@ -128,19 +138,21 @@ const route = (handler) => async (req, res) => {
 
 // The one submit path: POST /api/jobs, the scheduler and job chains all call this.
 // owner is the Spoolify user the job is for: the logged-in user, or the user who
-// created the schedule or chain. tags (scheduleId, or chainId and chainStep) say
-// what submitted the job; see recordSubmitted.
-async function submitJcl(jcl, { owner, ...tags }) {
+// created the schedule or chain. environmentId is where it runs and orgId that
+// environment's organization: the request's, or the schedule's or chain's own.
+// tags (scheduleId, or chainId and chainStep) say what submitted the job; see
+// recordSubmitted.
+async function submitJcl(jcl, { owner, environmentId, ...tags }) {
   if (typeof jcl !== "string" || !JOB_STATEMENT.test(jcl)) {
     throw new HttpError(400, "jcl must be a string containing a JOB statement");
   }
 
-  const job = await SubmitJobs.submitJcl(buildSession(), jcl);
-  // Every job runs under the shared mainframe account, so the owner is the
-  // Spoolify user, never a value from the request body.
-  const apiJob = toApiJob({ ...job, owner });
+  const job = await SubmitJobs.submitJcl(buildSession(environmentId), jcl);
+  // Every job runs under the environment's shared mainframe account, so the owner
+  // is the Spoolify user, never a value from the request body.
+  const apiJob = toApiJob({ ...job, owner }, environmentId);
   publishJob(apiJob);
-  recordSubmitted(apiJob, jcl, HISTORY_SOURCE, tags);
+  recordSubmitted(apiJob, jcl, HISTORY_SOURCE, { ...tags, environmentId });
   return apiJob;
 }
 
@@ -155,14 +167,14 @@ const scheduler = createScheduler({
   submit: (jcl, options) => submitJcl(jcl, options).catch(asHttpError),
 });
 // Creating, pausing and deleting schedules needs an operator, like submitting a job.
-app.use(createScheduleRouter(scheduler, HISTORY_SOURCE, requireOperator));
+app.use(createScheduleRouter(scheduler, HISTORY_SOURCE, { read, write }));
 
 const chains = createChainRunner({
   source: HISTORY_SOURCE,
   submit: (step, options) => submitJcl(step.jcl, options).catch(asHttpError),
   // Each look at a chain's job also brings its history row up to date, as GET /api/jobs/:id does.
-  getJob: async (id) => {
-    const job = toApiJob(await findJob(buildSession(), id).catch(asHttpError));
+  getJob: async (id, environmentId) => {
+    const job = toApiJob(await findJob(buildSession(environmentId), id).catch(asHttpError), environmentId);
     recordStatus(job, HISTORY_SOURCE);
     return job;
   },
@@ -170,22 +182,24 @@ const chains = createChainRunner({
   pollMs: POLL_MS,
 });
 // Starting and canceling a chain needs an operator, like submitting a job.
-app.use(createChainRouter(chains, { requireAuth: requireOperator }));
+app.use(createChainRouter(chains, { read, write }));
 
 app.post(
   "/api/jobs",
-  requireOperator,
+  write,
   route(async (req, res) => {
     if (!req.is("application/json")) {
       throw new HttpError(415, "Content-Type must be application/json");
     }
-    const apiJob = await submitJcl(req.body.jcl, { owner: req.username });
+    const { id: environmentId, orgId } = req.environment;
+    const apiJob = await submitJcl(req.body.jcl, { owner: req.username, environmentId, orgId });
     res.status(201).location(`/api/jobs/${apiJob.id}`).json(apiJob);
   })
 );
 
 app.get(
   "/api/jobs",
+  read,
   route(async (req, res) => {
     const { owner, name, status } = parseListFilters(req.query);
 
@@ -195,8 +209,10 @@ app.get(
       return;
     }
 
-    // Without an owner, z/OSMF returns the logged-in user's jobs.
-    const jobs = (await GetJobs.getJobsByParameters(buildSession(), owner ? { owner } : {})).map(toApiJob);
+    // Without an owner, z/OSMF returns the environment's mainframe user's jobs.
+    const environmentId = req.environment.id;
+    const found = await GetJobs.getJobsByParameters(buildSession(environmentId), owner ? { owner } : {});
+    const jobs = found.map((job) => toApiJob(job, environmentId));
     res.json(jobs.filter((job) => (!name || job.name.includes(name)) && (!status || job.status === status)));
     // The mainframe cannot notify us when a job ends, so any fresh look at a job updates history.
     recordStatus(jobs, HISTORY_SOURCE);
@@ -205,8 +221,10 @@ app.get(
 
 app.get(
   "/api/jobs/:id",
+  read,
   route(async (req, res) => {
-    const job = toApiJob(await findJob(buildSession(), req.params.id));
+    const environmentId = req.environment.id;
+    const job = toApiJob(await findJob(buildSession(environmentId), req.params.id), environmentId);
     res.json(job);
     recordStatus(job, HISTORY_SOURCE);
   })
@@ -214,8 +232,9 @@ app.get(
 
 app.get(
   "/api/jobs/:id/files",
+  read,
   route(async (req, res) => {
-    const session = buildSession();
+    const session = buildSession(req.environment.id);
     const job = await findJob(session, req.params.id);
     if (job.status !== "OUTPUT") {
       res.json([]);
@@ -223,14 +242,15 @@ app.get(
       const files = await GetJobs.getSpoolFiles(session, job.jobname, job.jobid);
       res.json(files.map(toApiFile));
     }
-    recordStatus(toApiJob(job), HISTORY_SOURCE);
+    recordStatus(toApiJob(job, req.environment.id), HISTORY_SOURCE);
   })
 );
 
 app.get(
   "/api/jobs/:id/files/:fileId",
+  read,
   route(async (req, res) => {
-    const session = buildSession();
+    const session = buildSession(req.environment.id);
     const job = await findJob(session, req.params.id);
     if (job.status !== "OUTPUT") throw new HttpError(404, "Spool file not found");
 
@@ -245,9 +265,9 @@ app.get(
 
 app.delete(
   "/api/jobs/:id",
-  requireOperator,
+  write,
   route(async (req, res) => {
-    const session = buildSession();
+    const session = buildSession(req.environment.id);
     const job = await findJob(session, req.params.id);
     if (job.status === "OUTPUT") throw new HttpError(409, "Job has already finished");
 
@@ -256,13 +276,11 @@ app.delete(
   })
 );
 
-// Organizations and environments (SPOOL-38). Job, schedule and chain routes still
-// use the one mainframe in server/.env until environment routing (CC-06) lands.
-const environments = createEnvironmentStore();
+// Organizations and environments (SPOOL-38).
 app.use(createOrgRouter(environments, { currentUser }));
 app.use(createUserRouter({ setRole: setMemberRole, currentUser }));
 
-app.get("/api/stream", handleStream);
+app.get("/api/stream", read, handleStream);
 
 app.get("/api/health", (req, res) => {
   res.json({ ok: true });

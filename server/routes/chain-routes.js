@@ -1,4 +1,5 @@
 import express from "express";
+import { defaultEnvironment } from "../lib/environment-scope.js";
 import { ChainError } from "../lib/jobChains.js";
 
 // Same JOB statement rule as schedules; its job name becomes the step's name.
@@ -55,45 +56,54 @@ const route = (handler) => (req, res) => {
 };
 
 // Mounted by both servers; each passes its own runner (see jobChains.js).
-// requireAuth gates the routes that change things and sets req.username, the
-// chain's owner. The mock has no login, so it passes none.
-export function createChainRouter(chains, { requireAuth = (req, res, next) => next(), stepFields = {} } = {}) {
+// read and write are the environment scopes from lib/environment-scope.js: they
+// set req.environment, the one environment every route works in (SPOOL-40).
+// write also gates the routes that change things and sets req.username, the
+// chain's owner. The mock's write needs no login.
+export function createChainRouter(
+  chains,
+  { read = defaultEnvironment, write = defaultEnvironment, stepFields = {} } = {}
+) {
   const router = express.Router();
 
   router.post(
     "/api/chains",
-    requireAuth,
+    write,
     route((req, res) => {
       if (!req.is("application/json")) throw new ChainError(415, "Content-Type must be application/json");
-      const chain = chains.create({ steps: parseSteps(req.body, stepFields), owner: req.username ?? null });
+      const { id: environmentId, orgId } = req.environment;
+      const steps = parseSteps(req.body, stepFields);
+      const chain = chains.create({ steps, owner: req.username ?? null, environmentId, orgId });
       // 202: the chain runs in the background; poll GET /api/chains/:id for progress.
       res.status(202).location(`/api/chains/${chain.id}`).json(chain);
     })
   );
 
-  router.get("/api/chains", (req, res) => {
-    res.json(chains.list());
+  router.get("/api/chains", read, (req, res) => {
+    res.json(chains.list(req.environment.id));
   });
 
   router.get(
     "/api/chains/:id",
+    read,
     route((req, res) => {
-      res.json(chains.get(parseId(req)));
+      res.json(chains.get(parseId(req), req.environment.id));
     })
   );
 
   router.get(
     "/api/chains/:id/history",
+    read,
     route((req, res) => {
-      res.json(chains.history(parseId(req)));
+      res.json(chains.history(parseId(req), req.environment.id));
     })
   );
 
   router.post(
     "/api/chains/:id/cancel",
-    requireAuth,
+    write,
     route((req, res) => {
-      res.json(chains.cancel(parseId(req)));
+      res.json(chains.cancel(parseId(req), req.environment.id));
     })
   );
 

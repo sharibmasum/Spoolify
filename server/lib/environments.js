@@ -2,8 +2,10 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import {
+  DEFAULT_ENVIRONMENT_ID,
   DEFAULT_ORG_ID,
   findEnvironmentByName,
+  getEnvironment,
   getOrganization,
   insertEnvironment,
   insertOrganization,
@@ -152,12 +154,17 @@ export function createEnvironmentStore({ probe = probeZosmf } = {}) {
       return listEnvironments(orgId).map(toApiEnvironment);
     },
 
+    getEnvironment(id) {
+      const row = getEnvironment(id);
+      return row ? toApiEnvironment(row) : null;
+    },
+
     // Checks the endpoint before saving, so the response carries a real status.
-    async createEnvironment(orgId, { name, zosmfBaseUrl, username, password }) {
+    // id is only given for the default environment (ensureDefaultEnvironment).
+    async createEnvironment(orgId, { name, zosmfBaseUrl, username, password }, { id = newId("env") } = {}) {
       if (findEnvironmentByName(orgId, name)) {
         throw new EnvironmentError(409, `This organization already has an environment named ${name}`);
       }
-      const id = newId("env");
       const credentials = encryptCredentials(id, { username, password });
       const status = await probe(zosmfBaseUrl, { username, password });
       try {
@@ -221,8 +228,10 @@ export function startHealthChecks(store, { intervalMs = CHECK_INTERVAL_MS } = {}
 }
 
 // Moves a pre-Phase 2 install's one mainframe from server/.env into the default
-// organization as its first environment (NFR-01). Does nothing once that
-// organization has an environment, or when .env or SPOOLIFY_SECRET_KEY is missing.
+// organization as its first environment (NFR-01), with the ID env_default that
+// migration 8 gave that organization's existing schedules, chains and history.
+// Does nothing once that organization has an environment, or when .env or
+// SPOOLIFY_SECRET_KEY is missing.
 export async function ensureDefaultEnvironment(store) {
   const { MAINFRAME_HOST, MAINFRAME_PORT, MAINFRAME_USER, MAINFRAME_PASSWORD } = process.env;
   if (!MAINFRAME_HOST || !MAINFRAME_USER || !MAINFRAME_PASSWORD) return null;
@@ -234,11 +243,10 @@ export async function ensureDefaultEnvironment(store) {
     return null;
   }
   const zosmfBaseUrl = new URL(`https://${MAINFRAME_HOST}:${MAINFRAME_PORT || 443}`).origin;
-  return store.createEnvironment(DEFAULT_ORG_ID, {
-    name: "default",
-    zosmfBaseUrl,
-    username: MAINFRAME_USER,
-    password: MAINFRAME_PASSWORD,
-  });
+  return store.createEnvironment(
+    DEFAULT_ORG_ID,
+    { name: "default", zosmfBaseUrl, username: MAINFRAME_USER, password: MAINFRAME_PASSWORD },
+    { id: DEFAULT_ENVIRONMENT_ID }
+  );
 }
 

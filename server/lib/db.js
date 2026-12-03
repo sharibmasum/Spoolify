@@ -24,6 +24,10 @@ export const HISTORY_MAX_AGE_DAYS = readLimit("HISTORY_MAX_AGE_DAYS", 0);
 
 // The organization every pre-Phase 2 row, and every mock-server row, belongs to.
 export const DEFAULT_ORG_ID = "org_default";
+// The default organization's environment: the one mainframe in server/.env, which
+// the real server registers under this ID (ensureDefaultEnvironment), and the
+// mock's only environment. Pre-SPOOL-40 rows belong to it.
+export const DEFAULT_ENVIRONMENT_ID = "env_default";
 
 export const db = new Database(DB_PATH);
 db.pragma("journal_mode = WAL");
@@ -165,6 +169,26 @@ export const MIGRATIONS = [
      PRIMARY KEY (username, org_id)
    );
    INSERT INTO org_members (username, org_id, role) SELECT username, org_id, 'operator' FROM users;`,
+
+  // 8: environment routing (SPOOL-40, FR-20, PRD §9.5). Every schedule, chain and
+  // history row belongs to one environment, and only shows up and runs there.
+  // Existing default-organization rows go to that organization's first environment,
+  // or to env_default, the ID the real server gives the environment it creates from
+  // server/.env. Rows of any other organization with no environment get NULL, which
+  // no environment lists or runs, rather than landing in someone else's.
+  `ALTER TABLE schedules ADD COLUMN environment_id TEXT;
+   ALTER TABLE chains ADD COLUMN environment_id TEXT;
+   ALTER TABLE job_history ADD COLUMN environment_id TEXT;
+   ${["schedules", "chains", "job_history"]
+     .map(
+       (table) => `UPDATE ${table} SET environment_id = COALESCE(
+           (SELECT id FROM environments e WHERE e.org_id = ${table}.org_id ORDER BY e.created_at, e.id LIMIT 1),
+           CASE WHEN org_id = '${DEFAULT_ORG_ID}' THEN '${DEFAULT_ENVIRONMENT_ID}' END);`
+     )
+     .join("\n")}
+   CREATE INDEX schedules_environment ON schedules (environment_id);
+   CREATE INDEX chains_environment ON chains (environment_id);
+   CREATE INDEX job_history_environment ON job_history (environment_id, archived_at);`,
 ];
 
 db.transaction(() => {
@@ -186,15 +210,20 @@ const safely = (label, fn) => (...args) => {
   }
 };
 
-// A row's organization is its owner's, looked up here so it is never taken from a
-// request (NFR-03). Owners with no user row (the mock has no logins) get the default.
-const OWNER_ORG = `COALESCE((SELECT org_id FROM users WHERE username = @owner), '${DEFAULT_ORG_ID}')`;
+// Every row belongs to the environment it ran in and that environment's
+// organization (SPOOL-40). The servers resolve both from the environment the
+// request or schedule named (lib/environment-scope.js), never from a client's
+// orgId (NFR-03). Callers that pass neither get the default environment, as
+// every row did before environments existed.
+const DEFAULT_SCOPE = { environmentId: DEFAULT_ENVIRONMENT_ID, orgId: DEFAULT_ORG_ID };
 
 const insertJob = db.prepare(
   `INSERT INTO job_history
-     (api_id, job_id, name, owner, status, return_code, jcl, source, submitted_at, schedule_id, chain_id, chain_step, org_id)
+     (api_id, job_id, name, owner, status, return_code, jcl, source, submitted_at, schedule_id, chain_id, chain_step,
+      environment_id, org_id)
    VALUES
-     (@id, @jobId, @name, @owner, @status, @returnCode, @jcl, @source, @now, @scheduleId, @chainId, @chainStep, ${OWNER_ORG})`
+     (@id, @jobId, @name, @owner, @status, @returnCode, @jcl, @source, @now, @scheduleId, @chainId, @chainStep,
+      @environmentId, @orgId)`
 );
 // Archives every current row older than the newest @limit current rows.
 const archivePastLimit = db.prepare(
@@ -208,7 +237,8 @@ const archiveBefore = db.prepare(
   `UPDATE job_history SET archived_at = @now
    WHERE source = @source AND archived_at IS NULL AND submitted_at < @cutoff`
 );
-// Updates the newest unfinished row for this job, and only if something changed.
+// Updates the newest unfinished row for this job in its environment (two
+// mainframes can hand out the same JES ID), and only if something changed.
 const updateStatus = db.prepare(
   `UPDATE job_history
    SET status = @status,
@@ -217,12 +247,13 @@ const updateStatus = db.prepare(
    WHERE id = (
        SELECT id FROM job_history
        WHERE api_id = @id AND source = @source AND finished_at IS NULL
+         AND (@environmentId IS NULL OR environment_id = @environmentId)
        ORDER BY id DESC LIMIT 1
      )
      AND (status IS NOT @status OR return_code IS NOT @returnCode)`
 );
-const selectOne = db.prepare("SELECT * FROM job_history WHERE id = ? AND source = ?");
-const deleteOne = db.prepare("DELETE FROM job_history WHERE id = ? AND source = ?");
+const selectOne = db.prepare("SELECT * FROM job_history WHERE id = ? AND source = ? AND environment_id = ?");
+const deleteOne = db.prepare("DELETE FROM job_history WHERE id = ? AND source = ? AND environment_id = ?");
 
 const now = () => new Date().toISOString();
 
@@ -248,21 +279,29 @@ const recordSubmittedTx = db.transaction((job, jcl, source, tags) => {
 const recordStatusesTx = db.transaction((jobs, source) => {
   const timestamp = now();
   for (const job of jobs) {
-    updateStatus.run({ id: job.id, status: job.status, returnCode: job.returnCode ?? null, source, now: timestamp });
+    updateStatus.run({
+      id: job.id,
+      status: job.status,
+      returnCode: job.returnCode ?? null,
+      environmentId: job.environmentId ?? null,
+      source,
+      now: timestamp,
+    });
   }
 });
 
 // job is the shared API job shape (docs/api.md); source is "mock" or "mainframe".
-// tags say what submitted the job: scheduleId for the scheduler, chainId and
-// chainStep (0-based) for a job chain. A person's submit has no tags.
+// tags say where the job ran (environmentId, orgId) and what submitted it:
+// scheduleId for the scheduler, chainId and chainStep (0-based) for a job chain.
 export const recordSubmitted = safely(
   "insert",
-  (job, jcl, source, { scheduleId = null, chainId = null, chainStep = null } = {}) =>
-    recordSubmittedTx(job, jcl, source, { scheduleId, chainId, chainStep })
+  (job, jcl, source, { scheduleId = null, chainId = null, chainStep = null, ...scope } = {}) =>
+    recordSubmittedTx(job, jcl, source, { scheduleId, chainId, chainStep, ...DEFAULT_SCOPE, ...scope })
 );
 
 // Brings history up to date with jobs the server has just seen. Jobs with no
 // unfinished history row (finished, or never submitted through Spoolify) are skipped.
+// Each job's environmentId limits the update to rows from that environment.
 export const recordStatus = safely("update", (jobOrJobs, source) =>
   recordStatusesTx(Array.isArray(jobOrJobs) ? jobOrJobs : [jobOrJobs], source)
 );
@@ -281,6 +320,7 @@ function toHistoryJob(row, { withJcl = false } = {}) {
     chainId: row.chain_id,
     chainStep: row.chain_step,
     archivedAt: row.archived_at,
+    environmentId: row.environment_id,
   };
   if (withJcl) job.jcl = row.jcl;
   return job;
@@ -288,16 +328,20 @@ function toHistoryJob(row, { withJcl = false } = {}) {
 
 // filters: owner (exact), name (substring), status (exact), from (inclusive),
 // to (exclusive), all already normalized by the caller. archived: true lists only
-// archived rows; otherwise only current ones.
-export function listHistory(filters, source) {
-  const where = ["source = @source", filters.archived ? "archived_at IS NOT NULL" : "archived_at IS NULL"];
+// archived rows; otherwise only current ones. Only rows from environmentId.
+export function listHistory(filters, source, environmentId) {
+  const where = [
+    "source = @source",
+    "environment_id = @environmentId",
+    filters.archived ? "archived_at IS NOT NULL" : "archived_at IS NULL",
+  ];
   if (filters.owner !== undefined) where.push("owner = @owner");
   if (filters.name !== undefined) where.push("instr(name, @name) > 0");
   if (filters.status !== undefined) where.push("status = @status");
   if (filters.from !== undefined) where.push("submitted_at >= @from");
   if (filters.to !== undefined) where.push("submitted_at < @to");
 
-  const params = { source };
+  const params = { source, environmentId };
   for (const key of ["owner", "name", "status", "from", "to"]) {
     if (filters[key] !== undefined) params[key] = filters[key];
   }
@@ -307,13 +351,13 @@ export function listHistory(filters, source) {
     .map((row) => toHistoryJob(row));
 }
 
-export function getHistory(id, source) {
-  const row = selectOne.get(id, source);
+export function getHistory(id, source, environmentId) {
+  const row = selectOne.get(id, source, environmentId);
   return row ? toHistoryJob(row, { withJcl: true }) : null;
 }
 
-export function deleteHistory(id, source) {
-  return deleteOne.run(id, source).changes > 0;
+export function deleteHistory(id, source, environmentId) {
+  return deleteOne.run(id, source, environmentId).changes > 0;
 }
 
 export function listHistoryForSchedule(scheduleId, source) {
@@ -326,12 +370,22 @@ export function listHistoryForSchedule(scheduleId, source) {
 // ---- Schedules (SPOOL-6). Rows are returned as stored; scheduler.js shapes them for the API.
 
 const insertScheduleStmt = db.prepare(
-  `INSERT INTO schedules (source, owner, name, jcl, cron_expression, run_at, enabled, created_at, org_id)
-   VALUES (@source, @owner, @name, @jcl, @cron, @runAt, 1, @now, ${OWNER_ORG})`
+  `INSERT INTO schedules (source, owner, name, jcl, cron_expression, run_at, enabled, created_at, environment_id, org_id)
+   VALUES (@source, @owner, @name, @jcl, @cron, @runAt, 1, @now, @environmentId, @orgId)`
 );
 
-export function insertSchedule({ owner = null, name, jcl, cron = null, runAt = null }, source) {
-  const { lastInsertRowid } = insertScheduleStmt.run({ source, owner, name, jcl, cron, runAt, now: now() });
+export function insertSchedule({ owner = null, name, jcl, cron = null, runAt = null, ...scope }, source) {
+  const { lastInsertRowid } = insertScheduleStmt.run({
+    source,
+    owner,
+    name,
+    jcl,
+    cron,
+    runAt,
+    now: now(),
+    ...DEFAULT_SCOPE,
+    ...scope,
+  });
   return getSchedule(Number(lastInsertRowid), source);
 }
 
@@ -339,8 +393,8 @@ export function getSchedule(id, source) {
   return db.prepare("SELECT * FROM schedules WHERE id = ? AND source = ?").get(id, source) ?? null;
 }
 
-export function listSchedules(source) {
-  return db.prepare("SELECT * FROM schedules WHERE source = ? ORDER BY id").all(source);
+export function listSchedules(source, environmentId) {
+  return db.prepare("SELECT * FROM schedules WHERE source = ? AND environment_id = ? ORDER BY id").all(source, environmentId);
 }
 
 export function listEnabledSchedules(source) {
@@ -366,8 +420,8 @@ export function deleteSchedule(id, source) {
 // ---- Job chains (SPOOL-8). Rows are returned as stored; jobChains.js shapes them for the API.
 
 const insertChainStmt = db.prepare(
-  `INSERT INTO chains (id, source, owner, status, created_at, org_id)
-   VALUES (@id, @source, @owner, 'running', @now, ${OWNER_ORG})`
+  `INSERT INTO chains (id, source, owner, status, created_at, environment_id, org_id)
+   VALUES (@id, @source, @owner, 'running', @now, @environmentId, @orgId)`
 );
 const insertChainStepStmt = db.prepare(
   `INSERT INTO chain_steps (chain_id, step, name, jcl, state) VALUES (@chainId, @step, @name, @jcl, 'pending')`
@@ -375,8 +429,8 @@ const insertChainStepStmt = db.prepare(
 const selectChainSteps = db.prepare("SELECT * FROM chain_steps WHERE chain_id = ? ORDER BY step");
 
 // steps: [{ name, jcl }] in run order. Every step starts out pending.
-export const insertChain = db.transaction(({ id, owner = null, steps }, source) => {
-  insertChainStmt.run({ id, source, owner, now: now() });
+export const insertChain = db.transaction(({ id, owner = null, steps, ...scope }, source) => {
+  insertChainStmt.run({ id, source, owner, now: now(), ...DEFAULT_SCOPE, ...scope });
   steps.forEach(({ name, jcl }, step) => insertChainStepStmt.run({ chainId: id, step, name, jcl }));
 });
 
@@ -386,10 +440,10 @@ export function getChain(id, source) {
   return chain ? { ...chain, steps: selectChainSteps.all(id) } : null;
 }
 
-export function listChains(source) {
+export function listChains(source, environmentId) {
   return db
-    .prepare("SELECT * FROM chains WHERE source = ? ORDER BY created_at DESC, rowid DESC")
-    .all(source)
+    .prepare("SELECT * FROM chains WHERE source = ? AND environment_id = ? ORDER BY created_at DESC, rowid DESC")
+    .all(source, environmentId)
     .map((chain) => ({ ...chain, steps: selectChainSteps.all(chain.id) }));
 }
 

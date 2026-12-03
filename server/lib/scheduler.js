@@ -16,6 +16,11 @@ import {
 // does not catch up on runs it missed while the server was down: it waits for
 // its next time. A one-off whose time passed while the server was down fires
 // once, straight away, since otherwise it would never run.
+//
+// Every schedule belongs to one environment (SPOOL-40) and always submits there:
+// a fire passes the schedule row's own environment_id to submit, never the
+// environment of whoever is looking at it. The API sees only one environment's
+// schedules at a time.
 
 export const TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -44,6 +49,7 @@ function toApiSchedule(row) {
     nextRunAt: row.next_run_at,
     lastJobId: row.last_job_id,
     lastError: row.last_error,
+    environmentId: row.environment_id,
   };
 }
 
@@ -56,8 +62,9 @@ export function cronError(expression) {
 }
 
 // source: "mock" or "mainframe", matching job history.
-// submit(jcl, { scheduleId, owner }): the same submit path POST /api/jobs uses;
-// resolves to the API job. owner is null on the mock, which has no login.
+// submit(jcl, { scheduleId, owner, environmentId, orgId }): the same submit path
+// POST /api/jobs uses; resolves to the API job. owner is null on the mock, which
+// has no login.
 export function createScheduler({ source, submit }) {
   const armed = new Map(); // schedule id -> { stop() }
 
@@ -68,7 +75,12 @@ export function createScheduler({ source, submit }) {
     else done.next_run_at = task.getNextRun()?.toISOString() ?? null;
 
     try {
-      const job = await submit(row.jcl, { scheduleId: row.id, owner: row.owner });
+      const job = await submit(row.jcl, {
+        scheduleId: row.id,
+        owner: row.owner,
+        environmentId: row.environment_id,
+        orgId: row.org_id,
+      });
       Object.assign(done, { last_job_id: job.id, last_error: null });
       console.log(`Schedule ${row.id} (${row.name}) submitted ${job.id}`);
     } catch (err) {
@@ -109,9 +121,10 @@ export function createScheduler({ source, submit }) {
     armed.delete(id);
   }
 
-  function find(id) {
+  // A schedule in another environment is not found, as if it didn't exist.
+  function find(id, environmentId) {
     const row = Number.isSafeInteger(id) ? getSchedule(id, source) : null;
-    if (!row) throw new ScheduleError(404, "Schedule not found");
+    if (!row || row.environment_id !== environmentId) throw new ScheduleError(404, "Schedule not found");
     return row;
   }
 
@@ -122,23 +135,24 @@ export function createScheduler({ source, submit }) {
       console.log(`Scheduler armed ${rows.length} schedule(s) (time zone ${TIMEZONE})`);
     },
 
-    // input is validated by the router: { owner, name, jcl, cron } or { owner, name, jcl, runAt }.
+    // input is validated by the router: { owner, name, jcl, cron } or { owner, name,
+    // jcl, runAt }, plus the environmentId and orgId the request was scoped to.
     create(input) {
       const row = insertSchedule(input, source);
       arm(row);
       return toApiSchedule(getSchedule(row.id, source));
     },
 
-    list() {
-      return listSchedules(source).map(toApiSchedule);
+    list(environmentId) {
+      return listSchedules(source, environmentId).map(toApiSchedule);
     },
 
-    get(id) {
-      return toApiSchedule(find(id));
+    get(id, environmentId) {
+      return toApiSchedule(find(id, environmentId));
     },
 
-    setEnabled(id, enabled) {
-      const row = find(id);
+    setEnabled(id, enabled, environmentId) {
+      const row = find(id, environmentId);
       if (enabled && row.run_at && Date.parse(row.run_at) <= Date.now()) {
         throw new ScheduleError(409, "This one-off schedule's runAt has passed; create a new schedule instead");
       }
@@ -152,8 +166,8 @@ export function createScheduler({ source, submit }) {
       return toApiSchedule(getSchedule(id, source));
     },
 
-    remove(id) {
-      find(id);
+    remove(id, environmentId) {
+      find(id, environmentId);
       disarm(id);
       deleteSchedule(id, source);
     },

@@ -1,5 +1,6 @@
 import express from "express";
 import { listHistoryForSchedule } from "../lib/db.js";
+import { defaultEnvironment } from "../lib/environment-scope.js";
 import { cronError, ScheduleError } from "../lib/scheduler.js";
 
 // Same JOB statement rule as the mock's POST /api/jobs; its job name is the default schedule name.
@@ -58,44 +59,49 @@ function requireJson(req) {
 }
 
 // Mounted by both servers; each passes its own scheduler (see scheduler.js).
-// requireAuth gates the routes that change things and sets req.username, the
-// schedule's owner. The mock has no login, so it passes none.
-export function createScheduleRouter(scheduler, source, requireAuth = (req, res, next) => next()) {
+// read and write are the environment scopes from lib/environment-scope.js: they
+// set req.environment, the one environment every route works in (SPOOL-40).
+// write also gates the routes that change things and sets req.username, the
+// schedule's owner. The mock's write needs no login.
+export function createScheduleRouter(scheduler, source, { read = defaultEnvironment, write = defaultEnvironment } = {}) {
   const router = express.Router();
 
   router.post(
     "/api/schedules",
-    requireAuth,
+    write,
     route((req, res) => {
       requireJson(req);
-      const schedule = scheduler.create({ ...parseCreate(req.body), owner: req.username ?? null });
+      const { id: environmentId, orgId } = req.environment;
+      const schedule = scheduler.create({ ...parseCreate(req.body), owner: req.username ?? null, environmentId, orgId });
       res.status(201).location(`/api/schedules/${schedule.id}`).json(schedule);
     })
   );
 
-  router.get("/api/schedules", (req, res) => {
-    res.json(scheduler.list());
+  router.get("/api/schedules", read, (req, res) => {
+    res.json(scheduler.list(req.environment.id));
   });
 
   router.get(
     "/api/schedules/:id",
+    read,
     route((req, res) => {
-      res.json(scheduler.get(parseId(req)));
+      res.json(scheduler.get(parseId(req), req.environment.id));
     })
   );
 
   router.get(
     "/api/schedules/:id/history",
+    read,
     route((req, res) => {
       const id = parseId(req);
-      scheduler.get(id); // 404 for an unknown schedule
+      scheduler.get(id, req.environment.id); // 404 for an unknown schedule
       res.json(listHistoryForSchedule(id, source));
     })
   );
 
   router.patch(
     "/api/schedules/:id",
-    requireAuth,
+    write,
     route((req, res) => {
       requireJson(req);
       const id = parseId(req);
@@ -103,15 +109,15 @@ export function createScheduleRouter(scheduler, source, requireAuth = (req, res,
       if (keys.length !== 1 || typeof req.body.enabled !== "boolean") {
         throw new ScheduleError(400, "Body must be { \"enabled\": true } or { \"enabled\": false }");
       }
-      res.json(scheduler.setEnabled(id, req.body.enabled));
+      res.json(scheduler.setEnabled(id, req.body.enabled, req.environment.id));
     })
   );
 
   router.delete(
     "/api/schedules/:id",
-    requireAuth,
+    write,
     route((req, res) => {
-      scheduler.remove(parseId(req));
+      scheduler.remove(parseId(req), req.environment.id);
       res.status(204).end();
     })
   );
