@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import bcrypt from "bcryptjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { DEFAULT_ORG_ID, MIGRATIONS, db, insertOrganization, saveUser } from "../lib/db.js";
+import { DEFAULT_ORG_ID, MIGRATIONS, db, insertEnvironment, insertOrganization, saveUser } from "../lib/db.js";
 
 // SPOOL-39 (CC-05, FR-19, Gate T2): per-organization roles, enforced server-side.
 // These tests start the real server (index.js) as a separate process, so they check
@@ -97,13 +97,14 @@ const env = (name) => ({
 function seedScheduleAndChain() {
   const scheduleId = db
     .prepare(
-      `INSERT INTO schedules (source, owner, name, jcl, run_at, enabled, created_at)
-       VALUES ('mainframe', 'OPER1', 'seeded', ?, ?, 0, ?)`
+      `INSERT INTO schedules (source, owner, name, jcl, run_at, enabled, created_at, environment_id)
+       VALUES ('mainframe', 'OPER1', 'seeded', ?, ?, 0, ?, 'env_default')`
     )
     .run(JCL, inAnHour(), new Date().toISOString()).lastInsertRowid;
   const chainId = "00000000-0000-4000-8000-000000000001";
   db.prepare(
-    `INSERT INTO chains (id, source, owner, status, created_at) VALUES (?, 'mainframe', 'OPER1', 'running', ?)`
+    `INSERT INTO chains (id, source, owner, status, created_at, environment_id)
+     VALUES (?, 'mainframe', 'OPER1', 'running', ?, 'env_default')`
   ).run(chainId, new Date().toISOString());
   return { scheduleId, chainId };
 }
@@ -272,13 +273,26 @@ describe("roles are per organization", () => {
     saveUser("SPLIT", bcrypt.hashSync(PASSWORD, 4), { orgId: "org_b", role: "viewer" });
     split = await loginAs("SPLIT", { orgId: "org_a", role: "admin" });
     saveUser("BMEMBER", bcrypt.hashSync(PASSWORD, 4), { orgId: "org_b" });
+    // Job and history routes act in an environment (SPOOL-40), so org B needs
+    // one. Its credentials are never read: the role check comes first.
+    insertEnvironment({
+      id: "env_bonly",
+      orgId: "org_b",
+      name: "b-only",
+      zosmfBaseUrl: "https://127.0.0.1:9",
+      credentials: "unused",
+      status: "unreachable",
+      checkedAt: new Date().toISOString(),
+    });
   });
 
   it("acting in org A, SPLIT is an admin there and a viewer in org B", async () => {
     expect(await (await call(split, "GET", "/api/me")).json()).toEqual({ username: "SPLIT", orgId: "org_a", role: "admin" });
     expect((await call(split, "POST", "/api/orgs/org_a/environments", env("a-env"))).status).toBe(201);
     expect((await call(split, "POST", "/api/orgs/org_b/environments", env("b-env"))).status).toBe(403);
-    expect((await call(split, "POST", "/api/jobs", { jcl: JCL })).status).toBe(500); // past the role check
+    // Past the role check: the job goes to org A's environment, whose mainframe
+    // (nothing listens there) can't be reached.
+    expect((await call(split, "POST", "/api/jobs", { jcl: JCL })).status).toBe(502);
     // PATCH works in the org SPLIT acts in, not in org B.
     expect((await call(split, "PATCH", "/api/users/BMEMBER", { role: "viewer" })).status).toBe(404);
   });

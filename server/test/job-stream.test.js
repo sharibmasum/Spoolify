@@ -22,7 +22,15 @@ async function loadStream(pollMs) {
   vi.resetModules();
   if (pollMs === undefined) delete process.env.JOB_POLL_MS;
   else process.env.JOB_POLL_MS = String(pollMs);
-  return import("../lib/job-stream.js");
+  const module = await import("../lib/job-stream.js");
+  const { GetJobs } = await import("@zowe/zos-jobs-for-zowe-sdk");
+  const { toApiJob } = await import("../lib/mainframe.js");
+  // One environment's stream, polling the fake z/OSMF above.
+  const stream = module.createJobStream({
+    getJobs: () => GetJobs.getJobsByParameters(null, {}),
+    mapJob: (job) => toApiJob(job, "env_default"),
+  });
+  return { ...module, ...stream };
 }
 
 // A browser connected to GET /api/stream. events: every job update it got,

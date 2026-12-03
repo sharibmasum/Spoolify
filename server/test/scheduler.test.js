@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listHistory, recordSubmitted } from "../lib/db.js";
 import { createScheduler } from "../lib/scheduler.js";
 import { createScheduleRouter } from "../routes/schedule-routes.js";
+import { defaultEnvironment } from "../lib/environment-scope.js";
+
+const DEFAULT_SCOPE = { environmentId: "env_default", orgId: "org_default" };
 
 // Covers /api/schedules (docs/api.md §Schedules) and the scheduler's state
 // machine: arming, firing, pause/resume, delete, lastError, and re-arming after
@@ -34,15 +37,18 @@ function startServer({ source = `test-${(sourceCounter += 1)}`, username } = {})
     return job;
   });
   const scheduler = createScheduler({ source, submit });
+  // The default environment, plus a logged-in user if the test names one.
   const requireAuth = username
-    ? (req, res, next) => {
-        req.username = username;
-        next();
-      }
-    : undefined;
+    ? [
+        (req, res, next) => {
+          req.username = username;
+          next();
+        },
+      ]
+    : [];
   const app = express();
   app.use(express.json());
-  app.use(createScheduleRouter(scheduler, source, requireAuth));
+  app.use(createScheduleRouter(scheduler, source, { write: [defaultEnvironment, ...requireAuth] }));
   scheduler.start();
   return { source, submit, scheduler, api: request(app) };
 }
@@ -120,7 +126,7 @@ describe("POST /api/schedules", () => {
     expect(body.owner).toBe("ALICE");
 
     await advanceTo("2026-12-01T12:01:00Z");
-    expect(server.submit).toHaveBeenCalledWith(JCL, { scheduleId: body.id, owner: "ALICE" });
+    expect(server.submit).toHaveBeenCalledWith(JCL, { scheduleId: body.id, owner: "ALICE", ...DEFAULT_SCOPE });
   });
 
   it.each([
@@ -185,7 +191,7 @@ describe("firing", () => {
 
     await advanceTo("2026-12-01T12:01:00Z");
     expect(server.submit).toHaveBeenCalledTimes(1);
-    expect(server.submit).toHaveBeenCalledWith(JCL, { scheduleId: body.id, owner: null });
+    expect(server.submit).toHaveBeenCalledWith(JCL, { scheduleId: body.id, owner: null, ...DEFAULT_SCOPE });
     expect(await get(server, body.id)).toMatchObject({
       enabled: true,
       lastRunAt: at("2026-12-01T12:01:00Z"),
@@ -319,7 +325,7 @@ describe("DELETE /api/schedules/:id", () => {
 
     await advanceTo("2026-12-01T12:05:00Z");
     expect(server.submit).toHaveBeenCalledTimes(1);
-    expect(listHistory({}, server.source).map((job) => job.id)).toEqual(["NIGHTLY-JOB00001"]);
+    expect(listHistory({}, server.source, "env_default").map((job) => job.id)).toEqual(["NIGHTLY-JOB00001"]);
   });
 
   it("returns 404 for an unknown schedule", async () => {

@@ -15,7 +15,8 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 // the test never reads server/.env.
 
 // docs/api.md "Shared job shape" and "History entry shape".
-const JOB_FIELDS = ["id", "jobId", "name", "owner", "status", "returnCode"];
+// environmentId: PRD §9.5 (SPOOL-40).
+const JOB_FIELDS = ["id", "jobId", "name", "owner", "status", "returnCode", "environmentId"];
 // docs/api.md "Running the real server": job objects also include jobName.
 const REAL_ONLY_JOB_FIELDS = ["jobName"];
 const HISTORY_FIELDS = [
@@ -91,23 +92,30 @@ async function startMock() {
 async function startReal() {
   const port = await freePort();
   realUrl = `http://127.0.0.1:${port}`;
+  // The server registers server/.env's mainframe as the default environment at
+  // startup (SPOOL-40), which needs SPOOLIFY_SECRET_KEY.
   Object.assign(process.env, {
     PORT: String(port),
     MAINFRAME_HOST: "zosmf.invalid",
     MAINFRAME_USER: "Z99999",
     MAINFRAME_PASSWORD: "unused",
+    SPOOLIFY_SECRET_KEY: "ab".repeat(32),
   });
 
-  const [{ default: bcrypt }, { saveUser }] = await Promise.all([import("bcryptjs"), import("../lib/db.js")]);
+  const [{ default: bcrypt }, { saveUser, getEnvironment }] = await Promise.all([
+    import("bcryptjs"),
+    import("../lib/db.js"),
+  ]);
   saveUser("TESTER", bcrypt.hashSync("parity-pass-123", 4));
   await import("../index.js");
 
   for (let tries = 0; ; tries += 1) {
     try {
-      if ((await fetch(`${realUrl}/api/health`)).ok) break;
+      if ((await fetch(`${realUrl}/api/health`)).ok && getEnvironment("env_default")) break;
     } catch {
-      if (tries > 50) throw new Error("Real server did not start");
+      // not listening yet
     }
+    if (tries > 150) throw new Error("Real server did not start or register its default environment");
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 
@@ -397,5 +405,70 @@ describe("contract parity: roles (SPOOL-39)", () => {
       expect(realRes.status, `real PATCH ${path}`).toBe(status);
       expect(mockRes.status, `mock PATCH ${path}`).toBe(status);
     }
+  });
+});
+
+describe("contract parity: environment routing (SPOOL-40)", () => {
+  test("both servers answer the same for an environment that isn't there or isn't a string", async () => {
+    for (const path of [
+      "/api/jobs?environmentId=env_nosuch",
+      "/api/history?environmentId=env_nosuch",
+      "/api/schedules?environmentId=env_nosuch",
+      "/api/chains?environmentId=env_nosuch",
+      "/api/jobs?environmentId=a&environmentId=b",
+    ]) {
+      const [mockRes, realRes] = await Promise.all([fetch(`${mockUrl}${path}`), fetch(`${realUrl}${path}`)]);
+      expect(realRes.status, `real ${path}`).toBe(path.includes("&") ? 400 : 404);
+      expect(mockRes.status, `mock ${path}`).toBe(realRes.status);
+    }
+  });
+
+  test("the mock keeps each environment's jobs, history, schedules and chains apart", async () => {
+    // Every mock login is a platform admin, so it can make an organization and
+    // an environment there, then work in it by naming it.
+    const login = await fetch(`${mockUrl}/api/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "ENVTEST", password: "x" }),
+    });
+    const cookie = login.headers.get("set-cookie").split(";")[0];
+    const post = (path, body) =>
+      getJson(`${mockUrl}${path}`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const org = await post("/api/orgs", { name: "Second team" });
+    const env = await post(`/api/orgs/${org.id}/environments`, {
+      name: "dev",
+      zosmfBaseUrl: "https://dev.zosmf.example",
+      username: "Z1",
+      password: "p",
+    });
+    const job = await post("/api/jobs", { jcl: "//ENVJOB JOB (ACCT)\n//S1 EXEC PGM=IEFBR14", environmentId: env.id });
+    const schedule = await post("/api/schedules", {
+      jcl: "//ENVJOB JOB (ACCT)\n//S1 EXEC PGM=IEFBR14",
+      cron: "0 2 * * *",
+      environmentId: env.id,
+    });
+    const chain = await post("/api/chains", { steps: ["//ENVJOB JOB (ACCT)\n//S1 EXEC PGM=IEFBR14"], environmentId: env.id });
+    expect([job.environmentId, schedule.environmentId, chain.environmentId]).toEqual([env.id, env.id, env.id]);
+
+    const inEnv = (path) => getJson(`${mockUrl}${path}?environmentId=${env.id}`, { headers: { cookie } });
+    const inDefault = (path) => getJson(`${mockUrl}${path}`);
+    // The chain's step is a job in the same environment.
+    const envJobs = await inEnv("/api/jobs");
+    expect(envJobs.map((j) => j.id)).toContain(job.id);
+    expect(envJobs.every((j) => j.environmentId === env.id)).toBe(true);
+    expect((await inDefault("/api/jobs")).map((j) => j.id)).not.toContain(job.id);
+    expect((await inEnv("/api/history")).map((h) => h.id)).toEqual(envJobs.map((j) => j.id).reverse());
+    expect((await inDefault("/api/history")).map((h) => h.id)).not.toContain(job.id);
+    expect((await inEnv("/api/schedules")).map((s) => s.id)).toEqual([schedule.id]);
+    expect((await inDefault("/api/schedules")).map((s) => s.id)).not.toContain(schedule.id);
+    expect((await inEnv("/api/chains")).map((c) => c.id)).toEqual([chain.id]);
+    expect((await inDefault("/api/chains")).map((c) => c.id)).not.toContain(chain.id);
+    expect((await fetch(`${mockUrl}/api/jobs/${job.id}`)).status).toBe(404);
+    // Without a login, another organization's environment can't be seen at all.
+    expect((await fetch(`${mockUrl}/api/jobs?environmentId=${env.id}`)).status).toBe(404);
   });
 });

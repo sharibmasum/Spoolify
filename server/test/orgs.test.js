@@ -262,24 +262,32 @@ describe("GET /api/orgs/:id/environments", () => {
 });
 
 describe("orgId on rows", () => {
-  it("comes from the owner's user row, or the default organization", async () => {
+  // SPOOL-40: a row belongs to the environment it was created in and that
+  // environment's organization, whatever the owner's active organization is.
+  it("comes from the environment the row was created in, or the default one", async () => {
     const { body: org } = await admin.post("/api/orgs").send({ name: "Row Org" }).expect(201);
-    saveUser("ROWUSER", bcrypt.hashSync(PASSWORD, 4), { orgId: org.id });
+    saveUser("ROWUSER", bcrypt.hashSync(PASSWORD, 4));
     const jcl = "//ROWJOB JOB (ACCT)\n//S1 EXEC PGM=IEFBR14";
     const job = { id: "ROWJOB-JOB00001", jobId: "JOB00001", name: "ROWJOB", status: "INPUT", returnCode: null };
+    const scope = { environmentId: "env_rowenv", orgId: org.id };
 
-    recordSubmitted({ ...job, owner: "ROWUSER" }, jcl, "orgs-test");
+    recordSubmitted({ ...job, owner: "ROWUSER" }, jcl, "orgs-test", scope);
     recordSubmitted({ ...job, owner: "NOUSER" }, jcl, "orgs-test");
-    const history = db.prepare("SELECT owner, org_id FROM job_history WHERE source = 'orgs-test' ORDER BY id").all();
+    const history = db
+      .prepare("SELECT owner, org_id, environment_id FROM job_history WHERE source = 'orgs-test' ORDER BY id")
+      .all();
     expect(history).toEqual([
-      { owner: "ROWUSER", org_id: org.id },
-      { owner: "NOUSER", org_id: DEFAULT_ORG_ID },
+      { owner: "ROWUSER", org_id: org.id, environment_id: "env_rowenv" },
+      { owner: "NOUSER", org_id: DEFAULT_ORG_ID, environment_id: "env_default" },
     ]);
 
-    const schedule = insertSchedule({ owner: "ROWUSER", name: "S", jcl, cron: "0 0 * * *" }, "orgs-test");
-    expect(schedule.org_id).toBe(org.id);
-    insertChain({ id: "chain-orgs-test", owner: "ROWUSER", steps: [{ name: "A", jcl }] }, "orgs-test");
-    expect(db.prepare("SELECT org_id FROM chains WHERE id = 'chain-orgs-test'").pluck().get()).toBe(org.id);
+    const schedule = insertSchedule({ owner: "ROWUSER", name: "S", jcl, cron: "0 0 * * *", ...scope }, "orgs-test");
+    expect([schedule.org_id, schedule.environment_id]).toEqual([org.id, "env_rowenv"]);
+    insertChain({ id: "chain-orgs-test", owner: "ROWUSER", steps: [{ name: "A", jcl }], ...scope }, "orgs-test");
+    expect(db.prepare("SELECT org_id, environment_id FROM chains WHERE id = 'chain-orgs-test'").get()).toEqual({
+      org_id: org.id,
+      environment_id: "env_rowenv",
+    });
   });
 
   it("can only be set to an organization that exists", () => {
@@ -325,7 +333,16 @@ describe("migrating an existing install (NFR-01)", () => {
       expect(migrated.getOrganization(DEFAULT_ORG_ID)).toMatchObject({ id: DEFAULT_ORG_ID, name: "Default" });
       for (const [table, rows] of Object.entries(before)) {
         const after = migrated.db.prepare(`SELECT * FROM ${table}`).all();
-        const withOrg = table === "chain_steps" ? rows : rows.map((row) => ({ ...row, org_id: DEFAULT_ORG_ID }));
+        // Migration 8 (SPOOL-40) puts them in env_default, the environment the
+        // real server then creates from server/.env.
+        const withOrg =
+          table === "chain_steps"
+            ? rows
+            : rows.map((row) => ({
+                ...row,
+                org_id: DEFAULT_ORG_ID,
+                ...(table === "users" ? {} : { environment_id: "env_default" }),
+              }));
         const expected = table === "users" ? withOrg.map((row) => ({ ...row, platform_admin: 0 })) : withOrg;
         expect(after, table).toEqual(expected);
       }
@@ -347,7 +364,12 @@ describe("migrating an existing install (NFR-01)", () => {
     });
     try {
       const env = await ensureDefaultEnvironment(store);
-      expect(env).toMatchObject({ orgId: DEFAULT_ORG_ID, name: "default", zosmfBaseUrl: "https://zosmf.example.com:10443" });
+      expect(env).toMatchObject({
+        id: "env_default", // the ID migration 8 gave existing rows (SPOOL-40)
+        orgId: DEFAULT_ORG_ID,
+        name: "default",
+        zosmfBaseUrl: "https://zosmf.example.com:10443",
+      });
       expect(await ensureDefaultEnvironment(store)).toBeNull();
       expect(probe).toHaveBeenCalledTimes(1);
     } finally {
