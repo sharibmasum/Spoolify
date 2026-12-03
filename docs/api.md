@@ -26,8 +26,10 @@ npm run dev
 
 It uses the same base URL and the same responses as the mock, with these differences:
 
-- `POST /api/jobs` and `DELETE /api/jobs/:id` require a logged-in session
-  (see "Login" below) and return `401` without one. All `GET` routes stay open.
+- Every route that changes something needs a logged-in session (see "Login"
+  below) and returns `401` without one. Jobs, schedules, chains and history
+  also need the `operator` or `admin` role in the user's organization, and
+  return `403` for a `viewer` (see "Roles"). All `GET` routes stay open.
 - `POST /api/jobs` ignores `owner` and `mockResult`. The owner is the logged-in
   Spoolify user. `GET /api/jobs` still reports the mainframe account as the owner,
   because every job runs under that one account; history keeps the Spoolify user.
@@ -98,6 +100,7 @@ Common status codes:
 - `400 Bad Request`: invalid JSON, request fields, or query parameters.
 - `401 Unauthorized`: real server only; not logged in (or wrong username or
   password on `POST /api/login`), or the mainframe rejected the login in `server/.env`.
+- `403 Forbidden`: logged in, but the user's role doesn't allow this (see "Roles").
 - `404 Not Found`: unknown job, spool file, or route.
 - `409 Conflict`: the job has already finished, so it cannot be canceled.
 - `413 Payload Too Large`: request body exceeds 1 MiB.
@@ -530,14 +533,15 @@ Path parameter `id`: the entry's `historyId`. No request body.
 Response: `204 No Content`. This removes the history row only; it does not
 cancel or change the job.
 
-Errors: `404`.
+Errors: `404`. On the real server, also `401` without a session and `403` for a
+`viewer` (since SPOOL-39; before that it needed no login). The mock needs neither.
 
 ## Login
 
 Logging in sets an HTTP-only cookie, `spoolify_session`, which the browser
-then sends with every request. On the real server it is required for
-`POST /api/jobs` and `DELETE /api/jobs/:id`; the mock doesn't gate any route
-on it, so a browser session works through the Login screen either way.
+then sends with every request. On the real server it is required for every
+route that changes something; the mock gates only the organization and user
+routes on it, so a browser session works through the Login screen either way.
 
 On the real server, sessions last 24 hours and are kept in memory, so
 restarting the server logs everyone out. Users are stored in
@@ -546,7 +550,7 @@ user, or reset a user's password, run this from the `server` directory and
 type the password when asked:
 
 ```sh
-npm run seed-user -- <username>
+npm run seed-user -- <username> [--role viewer|operator|admin]
 ```
 
 Usernames follow the same rules as job owners (1–8 characters) and are not case
@@ -594,11 +598,14 @@ Response: `204 No Content`. Logging out without a session also returns `204`.
 
 `GET /api/me`
 
-Response: `200 OK`.
+Response: `200 OK`, the PRD §9.3 user shape. `orgId` is the organization the
+user acts in, and `role` is their role there (`null` if they have none).
 
 ```json
 {
-  "username": "RUSHD"
+  "username": "RUSHD",
+  "orgId": "org_default",
+  "role": "operator"
 }
 ```
 
@@ -615,7 +622,8 @@ Each fire goes through the same submit path as `POST /api/jobs` and is recorded
 in job history.
 
 On the real server, creating, pausing, resuming, and deleting a schedule
-require a Spoolify session. These actions return `401` without one. The
+require a Spoolify session and the `operator` or `admin` role. These actions
+return `401` without a session and `403` for a `viewer`. The
 creator becomes the schedule's `owner` and the owner of every job it
 submits. Listing schedules stays open. The mock allows schedule actions
 without a session. Its schedules have `owner: null`, and their jobs use
@@ -734,7 +742,8 @@ Chains are stored in the same SQLite file as history, and the mock and the real
 server each see only their own.
 
 On the real server, starting and canceling a chain require a Spoolify
-session. These actions return `401` without one. The user who starts the
+session and the `operator` or `admin` role. These actions return `401` without
+a session and `403` for a `viewer`. The user who starts the
 chain becomes its `owner` and the owner of every job it submits. Reading
 chains stays open. The mock allows starting and canceling chains without a
 session. Its chains have `owner: null`, and their jobs use the mock's
@@ -852,11 +861,13 @@ model, the health checks and the migration. Until environment routing lands
 in `server/.env`.
 
 All four routes need a login (`401` without one). Creating needs a platform
-admin (`403` otherwise). Reading needs membership of that organization, or a
-platform admin. Any other organization, or an unknown ID, is `404`, so
-organization IDs can't be probed. `orgId` is never taken from the request.
+admin (`403` otherwise). Registering an environment needs the `admin` role in
+that organization, or a platform admin (`403` otherwise). Reading needs
+membership of that organization, with any role, or a platform admin. Any other
+organization, or an unknown ID, is `404`, so organization IDs can't be probed.
+`orgId` is never taken from the request.
 
-On the mock, every login is a platform admin in `org_default`. That
+On the mock, every login is a platform admin and an `admin` in `org_default`. That
 organization starts with one environment, `env_default`, and every mock
 environment is `healthy`.
 
@@ -911,7 +922,7 @@ Errors: `400` (bad or unknown field), `401`, `403`, `415`.
 ## 25. Register an environment
 
 `POST /api/orgs/:id/environments` with `Content-Type: application/json`.
-Platform admins only.
+Needs the `admin` role in the organization, or a platform admin.
 
 ```json
 {
@@ -942,3 +953,54 @@ nothing.
 
 `GET /api/orgs/:id/environments` returns `200 OK` with the organization's
 environments, oldest first. Errors: `401`, `404`.
+
+## Roles
+
+Since SPOOL-39 (FR-19), each user has a role in each organization they belong
+to. One user can have different roles in different organizations.
+[auth.md](auth.md) explains how roles are stored and checked.
+
+| Role | Can |
+| --- | --- |
+| `viewer` | Read only |
+| `operator` | Also submit and cancel jobs, manage schedules and chains, delete history |
+| `admin` | Also change roles and register environments (and, once they exist, manage notification targets) |
+
+On the real server, a `viewer` gets `403` from every route that changes
+something. Jobs, schedules, chains and history are checked against the role in
+the user's own organization (`orgId` from `GET /api/me`). Organization routes
+are checked against the role in the organization in the path.
+
+The mock's job, schedule, chain and history routes stay open to everyone.
+Every mock login is an `admin` (and a platform admin) of `org_default`, so the
+mock's organization routes never return `403`. `PATCH /api/users/:username`
+works on the mock and returns the same shapes and errors as the real server.
+
+## 27. Change a user's role
+
+`PATCH /api/users/:username` with `Content-Type: application/json`. Needs the
+`admin` role in the caller's organization, or a platform admin.
+
+```json
+{
+  "role": "viewer"
+}
+```
+
+The role changes in the caller's own organization, never one named in the
+request. `role` is the only allowed field. The change applies to the user's
+next request; they don't need to log in again.
+
+Response: `200 OK`.
+
+```json
+{
+  "username": "RUSHD",
+  "orgId": "org_default",
+  "role": "viewer"
+}
+```
+
+Errors: `400` (missing, unknown or extra field), `401`, `403`, `404` (the user
+isn't a member of the caller's organization), `409` (the change would leave
+the organization with no admin), `415`.

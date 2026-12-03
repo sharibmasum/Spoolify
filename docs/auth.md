@@ -31,39 +31,94 @@ memory, so restarting the server invalidates all sessions.
 `POST /api/logout` removes the session, clears the cookie, and returns `204`
 even without an active session.
 
-## Routes that require login
+## Routes that require login, and which role
 
-The real server returns `401` without a valid Spoolify session for these routes:
+The real server returns `401` without a valid Spoolify session for these
+routes, and `403` when the user's role is too low:
 
-| Action | Route |
-| --- | --- |
-| Submit or cancel a job | `POST /api/jobs`, `DELETE /api/jobs/:id` |
-| Create, pause, resume, or delete a schedule | `POST /api/schedules`, `PATCH /api/schedules/:id`, `DELETE /api/schedules/:id` |
-| Start or cancel a chain | `POST /api/chains`, `POST /api/chains/:id/cancel` |
-| Get the signed-in user | `GET /api/me` |
-| Organizations and environments | `POST`/`GET /api/orgs…` (all four routes, also on the mock) |
+| Action | Route | Needs |
+| --- | --- | --- |
+| Submit or cancel a job | `POST /api/jobs`, `DELETE /api/jobs/:id` | operator |
+| Create, pause, resume, or delete a schedule | `POST /api/schedules`, `PATCH /api/schedules/:id`, `DELETE /api/schedules/:id` | operator |
+| Start or cancel a chain | `POST /api/chains`, `POST /api/chains/:id/cancel` | operator |
+| Delete a history row | `DELETE /api/history/:id` | operator |
+| Change a user's role | `PATCH /api/users/:username` | admin |
+| Register an environment | `POST /api/orgs/:id/environments` | admin of that org |
+| Create an organization | `POST /api/orgs` | platform admin |
+| Read an organization or its environments | `GET /api/orgs/:id`, `GET /api/orgs/:id/environments` | member of that org |
+| Get the signed-in user | `GET /api/me` | login |
+
+"operator" means operator or admin. A platform admin passes every organization
+route's role check, but not the job, schedule, chain and history checks, which
+use their role like anyone else's. Notification targets (MF-03) don't exist
+yet; they should use `requireRole("admin")` or the org router's `orgWithRole`.
 
 Reading jobs, spool files, history, schedules, and chains, and connecting to
-the job stream do not require a Spoolify session. Deleting a history row also
-works without one.
+the job stream do not require a Spoolify session. `DELETE /api/history/:id`
+needed no login before SPOOL-39.
 
-## Organizations and platform admins
+## Roles (SPOOL-39, FR-19)
 
-Each user belongs to one organization (`users.org_id`). Existing users were
-moved into `org_default`. A user can also be a platform admin
-(`users.platform_admin`). Until per-org roles arrive (CC-05), only platform
-admins can create organizations and register environments. Set both with
-`seed-user`, which also resets the password:
+`viewer` reads. `operator` also submits and cancels jobs, manages schedules and
+chains, and deletes history. `admin` also changes roles and registers
+environments (and, later, notification targets). Every check is on the server;
+hiding buttons in the web app (NB-04) is only a convenience.
+
+### How they are stored
+
+- `org_members (username, org_id, role)` (SQLite migration 7): one row per
+  user per organization they belong to, so one user can be an admin in one
+  organization and a viewer in another.
+- `users.org_id` is the organization the user acts in. Job, schedule, chain
+  and history writes check the role there (and new rows get that `org_id`).
+  Until environment routing (CC-06) gives requests an environment, this is how
+  a request's organization is chosen. There is no API to switch it yet; use
+  `seed-user --org`.
+- Organization routes (`/api/orgs/:id/…`) check the role in the organization
+  in the path instead.
+- Migration 7 made every existing user an `operator` of their organization,
+  which is what they could already do. New members also default to
+  `operator`.
+- A platform admin (`users.platform_admin`) can create organizations and pass
+  every organization route's check, including organizations they don't belong
+  to.
+
+### Setting roles
+
+With `seed-user` (this also resets the password). `--role` applies to the
+organization the user ends up in; `--org` also makes them a member there:
 
 ```sh
+npm run seed-user -- <username> --role admin
+npm run seed-user -- <username> --org <orgId> --role viewer
 npm run seed-user -- <username> --platform-admin
 npm run seed-user -- <username> --no-platform-admin
-npm run seed-user -- <username> --org <orgId>
 ```
 
-`currentUser(req)` in `server/lib/auth.js` returns `{ username, orgId,
-platformAdmin }`, read from the database on every request. Sessions still store
-only the username. See [environments.md](environments.md).
+Or, as an admin, with `PATCH /api/users/:username` and `{ "role": "viewer" }`.
+It changes the role in the caller's own organization, never one in the request
+(NFR-03). A user who isn't a member there gets `404`. Demoting the
+organization's last admin gets `409`; a platform admin can fix a locked-out
+organization with `seed-user`. Nothing removes a membership yet.
+
+### Code
+
+- `server/lib/auth.js`: `ROLES`, `hasRole(role, minRole)`, and
+  `requireRole(minRole)`, the middleware `index.js` puts on every job,
+  schedule, chain and history write. `currentUser(req)` returns
+  `{ username, orgId, platformAdmin, role, roles }` (`roles` maps each
+  organization onto the user's role there), read from the database on every
+  request, so a role change applies at once. Sessions still store only the
+  username.
+- `server/routes/org-routes.js`: `orgWithRole(req, minRole)` for routes under
+  an organization.
+- `server/routes/user-routes.js`: `PATCH /api/users/:username`, mounted by both
+  servers.
+- `server/lib/db.js`: `listMemberships`, `setMemberRole` (with the last-admin
+  check), and `saveUser`'s `role` option.
+
+`GET /api/me` returns `{ username, orgId, role }`, the PRD §9.3 shape. See
+[environments.md](environments.md) for organizations.
 
 ## Mock server
 
@@ -71,8 +126,10 @@ The mock accepts any valid-format username and any non-empty password.
 It needs no seeded user. It sets the same cookie name and keeps its mock
 sessions in memory, with no 24-hour expiry. The web app still uses the login
 screen, and `GET /api/me` still requires a mock session. All jobs, history,
-schedules, and chains routes can be called directly without signing in. The
-organization routes need a mock login, and every mock login is a platform admin
-in `org_default`.
+schedules, and chains routes can be called directly without signing in, by any
+role. The organization and user routes need a mock login. Every mock user is a
+platform admin and joins `org_default` as an `admin` on first login.
+`PATCH /api/users/:username` changes the role `GET /api/me` reports, with the
+same errors as the real server, but the mock never returns `403`.
 
 See [API contract](api.md#login) for request and response details.

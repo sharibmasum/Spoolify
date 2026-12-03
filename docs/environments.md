@@ -13,7 +13,7 @@ API details are in [api.md](api.md) §§23–26.
 - **Not yet:** jobs, schedules and chains still run against the one mainframe
   in `server/.env`, and list routes are not filtered by organization. That is
   environment routing (CC-06, SPOOL-40) and the isolation tests (CC-07).
-  Per-org roles are CC-05 (SPOOL-39).
+  Per-org roles (SPOOL-39) are in [auth.md](auth.md).
 
 ## Data model
 
@@ -44,21 +44,23 @@ The migration runs when any server, script or test first imports `lib/db.js`.
 `main` before this change ignores the new columns, so switching branches back
 does not break an already-migrated `server/spoolify.db`.
 
-## Who can do what (until CC-05)
+## Who can do what
 
 | Action | Who |
 |---|---|
 | `POST /api/orgs` | Platform admins |
-| `POST /api/orgs/:id/environments` | Platform admins |
-| `GET /api/orgs/:id`, `GET /api/orgs/:id/environments` | Members of that organization, and platform admins |
+| `POST /api/orgs/:id/environments` | Admins of that organization, and platform admins |
+| `GET /api/orgs/:id`, `GET /api/orgs/:id/environments` | Members of that organization (any role), and platform admins |
 
-A logged-in user asking for another organization gets `404`, not `403`, so
-organization IDs can't be probed. Make a platform admin, or move a user to an
-organization, with `seed-user` (this also resets the password):
+A member is anyone with a row in `org_members` for that organization (see
+[auth.md](auth.md)). A logged-in user asking for an organization they aren't in
+gets `404`, not `403`, so organization IDs can't be probed. A member without
+the role gets `403`. Make a platform admin, or add a user to an organization,
+with `seed-user` (this also resets the password):
 
 ```sh
 npm run seed-user -- <username> --platform-admin
-npm run seed-user -- <username> --org <orgId>
+npm run seed-user -- <username> --org <orgId> --role admin
 ```
 
 `currentUser(req)` in `lib/auth.js` reads the user's row on every request, so
@@ -120,7 +122,7 @@ again, restart the server.
 
 `mock-server.js` passes its own in-memory store to the same router
 (`routes/org-routes.js`), so validation and status codes match the real
-server. Every mock login is a platform admin in `org_default`, which starts
+server. Every mock login is a platform admin and an admin in `org_default`, which starts
 with one environment, `env_default`. Mock environments are always `healthy`,
 and their credentials are validated and then dropped. Organizations created on
 the mock are lost on restart and never reach the real server.
