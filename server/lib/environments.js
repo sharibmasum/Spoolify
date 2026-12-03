@@ -202,9 +202,10 @@ export function startHealthChecks(store, { intervalMs = CHECK_INTERVAL_MS } = {}
     }
   };
 
-  const recent = new Date(Date.now() - 60 * 1000).toISOString();
-  const rows = listAllEnvironments().filter((row) => row.last_checked_at < recent);
-  if (rows.length > 0) {
+  // Without the key every check would fail to decrypt and mark the environment
+  // auth_failed, so with any environment saved, a missing key turns checks off.
+  const all = listAllEnvironments();
+  if (all.length > 0) {
     try {
       secretKey();
     } catch (err) {
@@ -212,7 +213,8 @@ export function startHealthChecks(store, { intervalMs = CHECK_INTERVAL_MS } = {}
       return () => {};
     }
   }
-  run(rows);
+  const recent = new Date(Date.now() - 60 * 1000).toISOString();
+  run(all.filter((row) => row.last_checked_at < recent));
   const timer = setInterval(() => run(listAllEnvironments().filter(shouldCheck)), intervalMs);
   timer.unref();
   return () => clearInterval(timer);

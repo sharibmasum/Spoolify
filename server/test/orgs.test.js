@@ -429,6 +429,25 @@ describe("background health checks", () => {
     expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(/background health checks stopped/));
   });
 
+  it("turns checks off without SPOOLIFY_SECRET_KEY, even when every environment was checked recently", async () => {
+    const [id] = await addEnvironments([["healthy", "https://recent.example.com"]]);
+    db.prepare("UPDATE environments SET last_checked_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const key = process.env.SPOOLIFY_SECRET_KEY;
+    delete process.env.SPOOLIFY_SECRET_KEY;
+    try {
+      const stop = startHealthChecks(store, { intervalMs: 10 });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      stop();
+    } finally {
+      process.env.SPOOLIFY_SECRET_KEY = key;
+    }
+    expect(row(id).status).toBe("healthy");
+    expect(probe).not.toHaveBeenCalled();
+    expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(/health checks are off/));
+  });
+
   it("resets the failure count when an environment recovers", async () => {
     const [id] = await addEnvironments([["unreachable", "https://flaky.example.com"]]);
     probeResult = "healthy";
