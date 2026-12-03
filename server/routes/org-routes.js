@@ -1,13 +1,16 @@
 import express from "express";
+import { hasRole } from "../lib/auth.js";
 import { EnvironmentError } from "../lib/environments.js";
 
 // Organizations and environments (SPOOL-38, PRD §9.1, §9.2, §10). Mounted by both
 // servers, each with its own store (environments.js, or the mock's in-memory one)
-// and its own currentUser(req), which returns { username, orgId, platformAdmin } or null.
+// and its own currentUser(req), which returns { username, platformAdmin, roles }
+// (roles maps each organization the user belongs to onto their role there) or null.
 //
-// Until RBAC (CC-05) adds per-org roles, only platform admins create organizations
-// and register environments. Anyone else gets 404 for an organization that isn't
-// theirs, so the response doesn't reveal which organization IDs exist (NFR-03).
+// Only platform admins create organizations. Registering an environment needs the
+// admin role in that organization (SPOOL-39), or a platform admin. Anyone who isn't
+// a member gets 404 for the organization, so the response doesn't reveal which
+// organization IDs exist (NFR-03); a member without the role gets 403.
 
 const ORG_ID = /^org_[a-z0-9]{1,32}$/;
 const MAINFRAME_USER = /^[A-Z@#$][A-Z0-9@#$]{0,7}$/;
@@ -94,8 +97,19 @@ export function createOrgRouter(store, { currentUser }) {
   // The organization in the path, if the user may see it.
   function visibleOrg(req, user) {
     const { id } = req.params;
-    const org = ORG_ID.test(id) && (user.platformAdmin || user.orgId === id) ? store.getOrganization(id) : null;
+    const visible = ORG_ID.test(id) && (user.platformAdmin || Object.hasOwn(user.roles, id));
+    const org = visible ? store.getOrganization(id) : null;
     if (!org) fail(404, "Organization not found");
+    return org;
+  }
+
+  // The organization in the path, if the user has at least minRole in it.
+  function orgWithRole(req, minRole) {
+    const user = requireUser(req);
+    const org = visibleOrg(req, user);
+    if (!user.platformAdmin && !hasRole(user.roles[org.id], minRole)) {
+      fail(403, `This needs the ${minRole} role in this organization`);
+    }
     return org;
   }
 
@@ -127,7 +141,7 @@ export function createOrgRouter(store, { currentUser }) {
   router.post(
     "/api/orgs/:id/environments",
     route(async (req, res) => {
-      const org = visibleOrg(req, requirePlatformAdmin(req));
+      const org = orgWithRole(req, "admin");
       const environment = await store.createEnvironment(org.id, parseEnvironment(readBody(req, ENVIRONMENT_FIELDS)));
       res.status(201).json(environment);
     })

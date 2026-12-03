@@ -1,6 +1,6 @@
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
-import { findUserByUsername } from "./db.js";
+import { findUserByUsername, listMemberships } from "./db.js";
 
 export const SESSION_COOKIE = "spoolify_session";
 const SESSION_MS = 24 * 60 * 60 * 1000;
@@ -69,11 +69,11 @@ export function logout(req, res) {
   res.status(204).end();
 }
 
-// GET /api/me
+// GET /api/me: the PRD §9.3 user shape, with the role in the user's organization.
 export function me(req, res) {
-  const session = sessionFor(req);
-  if (!session) return res.status(401).json({ error: "Not logged in" });
-  res.json({ username: session.username });
+  const user = currentUser(req);
+  if (!user) return res.status(401).json({ error: "Not logged in" });
+  res.json({ username: user.username, orgId: user.orgId, role: user.role });
 }
 
 // Middleware for routes that change things. Sets req.username for the handler.
@@ -84,12 +84,46 @@ export function requireAuth(req, res, next) {
   next();
 }
 
-// The logged-in user's organization and platform-admin flag, read fresh from the
-// database on each call so a change made with seed-user applies at once.
-// Returns { username, orgId, platformAdmin }, or null when not logged in.
+// Roles in order of what they allow (PRD §3, FR-19): viewer reads, operator also
+// submits, cancels and manages schedules, chains and history, admin also manages
+// users, environments and notification targets.
+export const ROLES = ["viewer", "operator", "admin"];
+
+// True if role (possibly undefined, for a non-member) allows what minRole allows.
+export function hasRole(role, minRole) {
+  return ROLES.includes(role) && ROLES.indexOf(role) >= ROLES.indexOf(minRole);
+}
+
+// The logged-in user, read fresh from the database on each call so a change made
+// with seed-user or PATCH /api/users applies at once. Returns { username, orgId,
+// platformAdmin, role, roles }, or null when not logged in. orgId is the
+// organization the user acts in, role is their role there (null if none), and
+// roles maps every organization they belong to onto their role in it.
 export function currentUser(req) {
   const session = sessionFor(req);
   const user = session ? findUserByUsername(session.username) : null;
   if (!user) return null;
-  return { username: user.username, orgId: user.org_id, platformAdmin: user.platform_admin === 1 };
+  const roles = listMemberships(user.username);
+  return {
+    username: user.username,
+    orgId: user.org_id,
+    platformAdmin: user.platform_admin === 1,
+    role: roles[user.org_id] ?? null,
+    roles,
+  };
+}
+
+// Middleware for the routes that change jobs, schedules, chains and history:
+// 401 without a session, 403 unless the user has at least minRole in their own
+// organization. Sets req.username for the handler, like requireAuth.
+export function requireRole(minRole) {
+  return (req, res, next) => {
+    const user = currentUser(req);
+    if (!user) return res.status(401).json({ error: "Not logged in" });
+    if (!hasRole(user.role, minRole)) {
+      return res.status(403).json({ error: `This needs the ${minRole} role in your organization` });
+    }
+    req.username = user.username;
+    next();
+  };
 }

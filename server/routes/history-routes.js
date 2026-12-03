@@ -68,7 +68,9 @@ function parseHistoryFilters(query) {
 
 // Mounted by both servers. source keeps mock and mainframe history apart
 // in the shared database file.
-export function createHistoryRouter(source) {
+// requireWrite gates deleting a row (the real server needs an operator, SPOOL-39).
+// The mock has no login, so it passes none.
+export function createHistoryRouter(source, { requireWrite = (req, res, next) => next() } = {}) {
   const router = express.Router();
 
   router.get("/api/history", (req, res) => {
@@ -83,7 +85,7 @@ export function createHistoryRouter(source) {
     res.json(entry);
   });
 
-  router.delete("/api/history/:id", (req, res) => {
+  router.delete("/api/history/:id", requireWrite, (req, res) => {
     if (!HISTORY_ID.test(req.params.id) || !deleteHistory(Number(req.params.id), source)) {
       return notFound(res);
     }

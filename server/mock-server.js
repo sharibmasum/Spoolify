@@ -9,6 +9,7 @@ import { createHistoryRouter } from "./routes/history-routes.js";
 import { createChainRunner } from "./lib/jobChains.js";
 import { createOrgRouter } from "./routes/org-routes.js";
 import { createScheduleRouter } from "./routes/schedule-routes.js";
+import { createUserRouter } from "./routes/user-routes.js";
 import { createScheduler } from "./lib/scheduler.js";
 import { SESSION_COOKIE, normalizeUsername } from "./lib/auth.js";
 
@@ -26,6 +27,19 @@ app.use(createHistoryRouter(HISTORY_SOURCE));
 // enough so the Login UI and session cookie work the same way they do
 // against the real server, without needing `npm run seed-user` first.
 const mockSessions = new Map(); // token -> username
+// Roles in the default organization (SPOOL-39). A user joins as an admin the first
+// time they log in, so every mock feature works without setup.
+// PATCH /api/users/:username changes these; the mock's job, schedule, chain and
+// history routes stay open to everyone, as they were before roles.
+const mockRoles = new Map(); // username -> role
+
+function mockUser(req) {
+  const token = req.cookies?.[SESSION_COOKIE];
+  const username = token ? mockSessions.get(token) : undefined;
+  if (!username) return null;
+  const role = mockRoles.get(username);
+  return { username, orgId: DEFAULT_ORG_ID, platformAdmin: true, role, roles: { [DEFAULT_ORG_ID]: role } };
+}
 
 app.post("/api/login", (req, res) => {
   const { username, password } = req.body ?? {};
@@ -36,6 +50,7 @@ app.post("/api/login", (req, res) => {
 
   const token = randomUUID();
   mockSessions.set(token, name);
+  if (!mockRoles.has(name)) mockRoles.set(name, "admin");
   res.cookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", path: "/" });
   res.json({ username: name });
 });
@@ -48,11 +63,23 @@ app.post("/api/logout", (req, res) => {
 });
 
 app.get("/api/me", (req, res) => {
-  const token = req.cookies?.[SESSION_COOKIE];
-  const username = token ? mockSessions.get(token) : undefined;
-  if (!username) return res.status(401).json({ error: "Not logged in" });
-  res.json({ username });
+  const user = mockUser(req);
+  if (!user) return res.status(401).json({ error: "Not logged in" });
+  res.json({ username: user.username, orgId: user.orgId, role: user.role });
 });
+
+app.use(
+  createUserRouter({
+    currentUser: mockUser,
+    setRole(orgId, username, role) {
+      if (orgId !== DEFAULT_ORG_ID || !mockRoles.has(username)) return "not_member";
+      const admins = [...mockRoles.values()].filter((r) => r === "admin").length;
+      if (mockRoles.get(username) === "admin" && role !== "admin" && admins === 1) return "last_admin";
+      mockRoles.set(username, role);
+      return "ok";
+    },
+  })
+);
 
 // Organizations and environments (SPOOL-38), kept in memory like the mock's jobs.
 // Every mock login is a platform admin in the default organization, which starts
@@ -98,13 +125,7 @@ app.use(
         return env;
       },
     },
-    {
-      currentUser(req) {
-        const token = req.cookies?.[SESSION_COOKIE];
-        const username = token ? mockSessions.get(token) : undefined;
-        return username ? { username, orgId: DEFAULT_ORG_ID, platformAdmin: true } : null;
-      },
-    }
+    { currentUser: mockUser }
   )
 );
 

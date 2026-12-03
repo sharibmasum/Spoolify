@@ -1,16 +1,19 @@
 import bcrypt from "bcryptjs";
 import { createInterface } from "node:readline";
-import { normalizeUsername } from "../lib/auth.js";
+import { ROLES, normalizeUsername } from "../lib/auth.js";
 import { getOrganization, saveUser } from "../lib/db.js";
 
 // Creates a login user, or resets an existing user's password.
 //
-// Usage: npm run seed-user -- <username> [--org <orgId>] [--platform-admin | --no-platform-admin]
+// Usage: npm run seed-user -- <username> [--org <orgId>] [--role viewer|operator|admin]
+//                                       [--platform-admin | --no-platform-admin]
 //
-// --org moves the user into that organization; a new user without it joins the
-// default one. --platform-admin lets the user create organizations and register
-// environments (docs/environments.md). Without either flag, an existing user's
-// organization and admin flag stay as they are.
+// --org moves the user into that organization (and makes them a member); a new
+// user without it joins the default one. --role sets their role in the
+// organization they end up in; a new member without it is an operator
+// (docs/auth.md). --platform-admin lets the user create organizations and
+// register environments anywhere (docs/environments.md). Without these flags, an
+// existing user's organization, roles and admin flag stay as they are.
 //
 // The password is prompted for and not echoed, so it never ends up in shell
 // history. Piped input also works: echo <password> | npm run seed-user -- <username>
@@ -36,14 +39,16 @@ function askPassword(question) {
 }
 
 const USAGE =
-  "Usage: npm run seed-user -- <username> [--org <orgId>] [--platform-admin | --no-platform-admin]\n" +
+  "Usage: npm run seed-user -- <username> [--org <orgId>] [--role viewer|operator|admin]\n" +
+  "                                       [--platform-admin | --no-platform-admin]\n" +
   "Usernames are 1-8 characters: a letter, @, # or $, then letters, digits, @, # or $.";
 
 function parseArgs(args) {
-  const options = { orgId: null, platformAdmin: null };
+  const options = { orgId: null, platformAdmin: null, role: null };
   const rest = [];
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === "--org" && args[i + 1]) options.orgId = args[++i];
+    else if (args[i] === "--role" && ROLES.includes(args[i + 1])) options.role = args[++i];
     else if (args[i] === "--platform-admin") options.platformAdmin = true;
     else if (args[i] === "--no-platform-admin") options.platformAdmin = false;
     else rest.push(args[i]);

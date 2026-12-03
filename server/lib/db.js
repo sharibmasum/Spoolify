@@ -153,6 +153,18 @@ export const MIGRATIONS = [
    ALTER TABLE schedules ADD COLUMN org_id TEXT NOT NULL DEFAULT '${DEFAULT_ORG_ID}';
    ALTER TABLE chains ADD COLUMN org_id TEXT NOT NULL DEFAULT '${DEFAULT_ORG_ID}';
    ALTER TABLE job_history ADD COLUMN org_id TEXT NOT NULL DEFAULT '${DEFAULT_ORG_ID}';`,
+
+  // 7: per-organization roles (SPOOL-39, FR-19). A user can be a member of more
+  // than one organization, with a different role in each. users.org_id stays the
+  // organization the user acts in. Every existing user becomes an operator of
+  // that organization, which is what they could already do (NFR-01).
+  `CREATE TABLE org_members (
+     username TEXT NOT NULL REFERENCES users (username),
+     org_id TEXT NOT NULL REFERENCES organizations (id),
+     role TEXT NOT NULL CHECK (role IN ('viewer', 'operator', 'admin')),
+     PRIMARY KEY (username, org_id)
+   );
+   INSERT INTO org_members (username, org_id, role) SELECT username, org_id, 'operator' FROM users;`,
 ];
 
 db.transaction(() => {
@@ -434,15 +446,49 @@ const updateUserOrg = db.prepare(
    WHERE username = @username`
 );
 
+const insertMember = db.prepare(
+  "INSERT INTO org_members (username, org_id, role) VALUES (?, ?, ?) ON CONFLICT DO NOTHING"
+);
+const updateMemberRole = db.prepare("UPDATE org_members SET role = ? WHERE username = ? AND org_id = ?");
+
 // Returns true if the user was created, false if an existing one was updated.
 // orgId and platformAdmin change only when given; a new user without an orgId
-// joins the default organization.
-export const saveUser = db.transaction((username, passwordHash, { orgId = null, platformAdmin = null } = {}) => {
-  if (orgId !== null && !getOrganization(orgId)) throw new Error(`No organization with id ${orgId}`);
-  const existed = selectUser.get(username) !== undefined;
-  upsertUser.run({ username, passwordHash, now: now() });
-  updateUserOrg.run({ username, orgId, platformAdmin: platformAdmin === null ? null : Number(platformAdmin) });
-  return !existed;
+// joins the default organization. The user is made a member of the organization
+// they end up in: with role if given, else as an operator if not a member yet.
+export const saveUser = db.transaction(
+  (username, passwordHash, { orgId = null, platformAdmin = null, role = null } = {}) => {
+    if (orgId !== null && !getOrganization(orgId)) throw new Error(`No organization with id ${orgId}`);
+    const existed = selectUser.get(username) !== undefined;
+    upsertUser.run({ username, passwordHash, now: now() });
+    updateUserOrg.run({ username, orgId, platformAdmin: platformAdmin === null ? null : Number(platformAdmin) });
+    const activeOrg = selectUser.get(username).org_id;
+    insertMember.run(username, activeOrg, role ?? "operator");
+    if (role !== null) updateMemberRole.run(role, username, activeOrg);
+    return !existed;
+  }
+);
+
+// ---- Roles (SPOOL-39). One row per user per organization they belong to.
+
+// { [orgId]: role } for every organization the user is a member of.
+export function listMemberships(username) {
+  const rows = db.prepare("SELECT org_id, role FROM org_members WHERE username = ?").all(username);
+  return Object.fromEntries(rows.map((row) => [row.org_id, row.role]));
+}
+
+// Changes a member's role. Returns "not_member", "last_admin" (the change would
+// leave the organization with no admin), or "ok".
+export const setMemberRole = db.transaction((orgId, username, role) => {
+  const member = db.prepare("SELECT role FROM org_members WHERE username = ? AND org_id = ?").get(username, orgId);
+  if (!member) return "not_member";
+  if (member.role === "admin" && role !== "admin") {
+    const { admins } = db
+      .prepare("SELECT COUNT(*) AS admins FROM org_members WHERE org_id = ? AND role = 'admin'")
+      .get(orgId);
+    if (admins === 1) return "last_admin";
+  }
+  updateMemberRole.run(role, username, orgId);
+  return "ok";
 });
 
 // ---- Organizations and environments (SPOOL-38). Rows are returned as stored;

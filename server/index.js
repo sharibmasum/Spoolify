@@ -3,9 +3,9 @@ import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import { CancelJobs, GetJobs, SubmitJobs } from "@zowe/zos-jobs-for-zowe-sdk";
-import { currentUser, login, logout, me, requireAuth } from "./lib/auth.js";
+import { currentUser, login, logout, me, requireRole } from "./lib/auth.js";
 import { createChainRouter } from "./routes/chain-routes.js";
-import { recordStatus, recordSubmitted } from "./lib/db.js";
+import { recordStatus, recordSubmitted, setMemberRole } from "./lib/db.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
 import { createChainRunner } from "./lib/jobChains.js";
 import { createEnvironmentStore, ensureDefaultEnvironment, startHealthChecks } from "./lib/environments.js";
@@ -13,15 +13,19 @@ import { handleStream, POLL_MS, publishJob } from "./lib/job-stream.js";
 import { buildSession, HISTORY_SOURCE, toApiFile, toApiJob } from "./lib/mainframe.js";
 import { createOrgRouter } from "./routes/org-routes.js";
 import { createScheduleRouter } from "./routes/schedule-routes.js";
+import { createUserRouter } from "./routes/user-routes.js";
 import { createScheduler } from "./lib/scheduler.js";
 
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
-app.use(createHistoryRouter(HISTORY_SOURCE));
+// Every route that changes jobs, schedules, chains or history needs an operator
+// (or admin) of the user's organization (SPOOL-39, FR-19); reads stay open.
+const requireOperator = requireRole("operator");
 
-// Login only gates the routes that change things (submit, cancel); reads stay open.
+app.use(createHistoryRouter(HISTORY_SOURCE, { requireWrite: requireOperator }));
+
 app.post("/api/login", login);
 app.post("/api/logout", logout);
 app.get("/api/me", me);
@@ -150,8 +154,8 @@ const scheduler = createScheduler({
   // Fired schedules fail the same way a manual submit does, with the same message.
   submit: (jcl, options) => submitJcl(jcl, options).catch(asHttpError),
 });
-// Creating, pausing and deleting schedules needs a login, like submitting a job.
-app.use(createScheduleRouter(scheduler, HISTORY_SOURCE, requireAuth));
+// Creating, pausing and deleting schedules needs an operator, like submitting a job.
+app.use(createScheduleRouter(scheduler, HISTORY_SOURCE, requireOperator));
 
 const chains = createChainRunner({
   source: HISTORY_SOURCE,
@@ -165,12 +169,12 @@ const chains = createChainRunner({
   // Matches the live job stream's poll interval.
   pollMs: POLL_MS,
 });
-// Starting and canceling a chain needs a login, like submitting a job.
-app.use(createChainRouter(chains, { requireAuth }));
+// Starting and canceling a chain needs an operator, like submitting a job.
+app.use(createChainRouter(chains, { requireAuth: requireOperator }));
 
 app.post(
   "/api/jobs",
-  requireAuth,
+  requireOperator,
   route(async (req, res) => {
     if (!req.is("application/json")) {
       throw new HttpError(415, "Content-Type must be application/json");
@@ -241,7 +245,7 @@ app.get(
 
 app.delete(
   "/api/jobs/:id",
-  requireAuth,
+  requireOperator,
   route(async (req, res) => {
     const session = buildSession();
     const job = await findJob(session, req.params.id);
@@ -256,6 +260,7 @@ app.delete(
 // use the one mainframe in server/.env until environment routing (CC-06) lands.
 const environments = createEnvironmentStore();
 app.use(createOrgRouter(environments, { currentUser }));
+app.use(createUserRouter({ setRole: setMemberRole, currentUser }));
 
 app.get("/api/stream", handleStream);
 
