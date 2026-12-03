@@ -303,7 +303,7 @@ test("login, logout, session checks, and real-server write authorization", async
   const cookie = loginResponse.headers.get("set-cookie").split(";")[0];
 
   const me = await fetch(`${authBaseUrl}/api/me`, { headers: { cookie } });
-  assert.deepEqual(await readJson(me), { username: "TESTER" });
+  assert.deepEqual(await readJson(me), { username: "TESTER", orgId: "org_default", role: "operator" });
   const allowedSubmit = await fetch(`${authBaseUrl}/api/jobs`, { method: "POST", headers: { cookie } });
   assert.equal(allowedSubmit.status, 201);
   assert.deepEqual(await readJson(allowedSubmit), { owner: "TESTER" });

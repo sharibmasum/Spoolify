@@ -345,3 +345,57 @@ describe("contract parity: mock and real server return the same shapes", () => {
     MOCK_RUN_TIMEOUT_MS
   );
 });
+
+describe("contract parity: roles (SPOOL-39)", () => {
+  async function loginTo(base, username, password) {
+    const res = await fetch(`${base}/api/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    expect(res.status, `${base} login ${username}`).toBe(200);
+    return res.headers.get("set-cookie").split(";")[0];
+  }
+
+  // Both servers get the same calls; returns [mock, real] as { status, body }.
+  async function both(cookies, method, path, body) {
+    return Promise.all(
+      [mockUrl, realUrl].map(async (base, i) => {
+        const res = await fetch(`${base}${path}`, {
+          method,
+          headers: { cookie: cookies[i], ...(body ? { "content-type": "application/json" } : {}) },
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        return { status: res.status, body: await res.json() };
+      })
+    );
+  }
+
+  test("GET /api/me and PATCH /api/users/:username agree", async () => {
+    // On the real server PADM is the default organization's only admin. On the
+    // mock everyone starts as an admin, and PVIEW is demoted below.
+    const [{ default: bcrypt }, { saveUser }] = await Promise.all([import("bcryptjs"), import("../lib/db.js")]);
+    saveUser("PADM", bcrypt.hashSync("parity-pass-123", 4), { role: "admin" });
+    saveUser("PVIEW", bcrypt.hashSync("parity-pass-123", 4));
+    const admin = await Promise.all([mockUrl, realUrl].map((base) => loginTo(base, "PADM", "parity-pass-123")));
+    const viewer = await Promise.all([mockUrl, realUrl].map((base) => loginTo(base, "PVIEW", "parity-pass-123")));
+
+    const [mockDemoted, realDemoted] = await both(admin, "PATCH", "/api/users/pview", { role: "viewer" });
+    expect(realDemoted).toEqual({ status: 200, body: { username: "PVIEW", orgId: "org_default", role: "viewer" } });
+    expect(mockDemoted).toEqual(realDemoted);
+
+    const [mockMe, realMe] = await both(viewer, "GET", "/api/me");
+    expect(realMe.body).toEqual({ username: "PVIEW", orgId: "org_default", role: "viewer" });
+    expect(mockMe).toEqual(realMe);
+
+    for (const [path, body, status] of [
+      ["/api/users/PADM", { role: "operator" }, 409],
+      ["/api/users/NOBODY", { role: "viewer" }, 404],
+      ["/api/users/PVIEW", { role: "owner" }, 400],
+    ]) {
+      const [mockRes, realRes] = await both(admin, "PATCH", path, body);
+      expect(realRes.status, `real PATCH ${path}`).toBe(status);
+      expect(mockRes.status, `mock PATCH ${path}`).toBe(status);
+    }
+  });
+});
