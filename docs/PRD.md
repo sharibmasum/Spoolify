@@ -299,6 +299,7 @@ Full detail goes in [docs/api.md](api.md) as each ships; this is the shape of wh
 |---|---|---|
 | `POST /api/orgs` / `GET /api/orgs/:id` | Create/read an organization | admin (platform) |
 | `POST /api/orgs/:id/environments` | Register a z/OSMF environment | org admin |
+| `GET /api/orgs/:id/environments` | List an organization's environments (§9.2 shape, never credentials) | org member |
 | `POST /api/orgs/:id/invites` | Invite a user with a role | org admin |
 | `PATCH /api/users/:username` | Change a user's role | org admin |
 | `POST /api/notifications` / `GET /api/notifications` | Create/list notification targets | org admin (create), operator+ (list own) |

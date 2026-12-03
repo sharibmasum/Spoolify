@@ -184,3 +184,14 @@ The server listens on port 4000 and talks to z/OSMF through the Zowe SDK.
 
 Job history keeps the newest 500 rows per server and archives older ones. To change that, set `HISTORY_MAX_ROWS`
 or `HISTORY_MAX_AGE_DAYS` in `server/.env`; see "Retention policy" in [api.md](api.md).
+
+Environment credentials (organizations and environments, [environments.md](environments.md)) are encrypted with
+`SPOOLIFY_SECRET_KEY`. Set it in `server/.env` to 64 hex characters before the first start:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+With the key set, the first start copies the mainframe in `server/.env` into the `default` environment of the
+`Default` organization. Without it, the server still runs, but environments can't be registered. Keep the key: if
+you lose it, every environment's credentials have to be entered again. The mock server doesn't need it.

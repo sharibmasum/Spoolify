@@ -842,3 +842,103 @@ already finished returns `409`. An unknown chain returns `404`.
 
 `GET /api/chains/:id/history` returns `200 OK` with the history entries of the
 jobs this chain submitted, in step order, or `404`.
+
+## Organizations and environments
+
+An organization is a team sharing this deployment. An environment is one z/OSMF
+endpoint the organization uses. [environments.md](environments.md) explains the
+model, the health checks and the migration. Until environment routing lands
+(CC-06), the job, schedule and chain routes above still use the one mainframe
+in `server/.env`.
+
+All four routes need a login (`401` without one). Creating needs a platform
+admin (`403` otherwise). Reading needs membership of that organization, or a
+platform admin. Any other organization, or an unknown ID, is `404`, so
+organization IDs can't be probed. `orgId` is never taken from the request.
+
+On the mock, every login is a platform admin in `org_default`. That
+organization starts with one environment, `env_default`, and every mock
+environment is `healthy`.
+
+### Organization shape
+
+```json
+{ "id": "org_8f2c1a0b", "name": "Acme Insurance", "createdAt": "2026-12-03T15:00:00.000Z" }
+```
+
+Existing installs get one organization, `org_default`, named `Default`.
+
+### Environment shape
+
+```json
+{
+  "id": "env_2a91c3d4",
+  "orgId": "org_8f2c1a0b",
+  "name": "prod",
+  "zosmfBaseUrl": "https://zosmf.acme.example:10443",
+  "status": "healthy",
+  "lastCheckedAt": "2026-12-03T15:00:00.000Z"
+}
+```
+
+- `status`: `healthy`, `unreachable` (no answer, a timeout, or an HTTP error),
+  or `auth_failed` (z/OSMF rejected the user or password). Anything other than
+  `healthy` means the environment can't be used.
+- `lastCheckedAt`: when the last health check ran. A non-`healthy` environment
+  whose `lastCheckedAt` stops moving is no longer being checked automatically:
+  `auth_failed` is never retried, and `unreachable` stops after 5 failed
+  checks in a row. A server restart checks it again.
+- The mainframe user and password are never returned, by any route.
+
+## 23. Create an organization
+
+`POST /api/orgs` with `Content-Type: application/json`. Platform admins only.
+
+```json
+{ "name": "Acme Insurance" }
+```
+
+- `name` (required): 1–100 characters, trimmed.
+
+Response: `201 Created`, with the organization and a `Location` header.
+Errors: `400` (bad or unknown field), `401`, `403`, `415`.
+
+## 24. Get an organization
+
+`GET /api/orgs/:id` returns `200 OK` with the organization. Errors: `401`,
+`404`.
+
+## 25. Register an environment
+
+`POST /api/orgs/:id/environments` with `Content-Type: application/json`.
+Platform admins only.
+
+```json
+{
+  "name": "prod",
+  "zosmfBaseUrl": "https://zosmf.acme.example:10443",
+  "username": "Z12345",
+  "password": "mainframe-password"
+}
+```
+
+- `name` (required): 1–50 characters, trimmed. Unique within the organization.
+- `zosmfBaseUrl` (required): an `https` URL with only a host and an optional
+  port. It is returned as its origin (a default `:443` is dropped).
+- `username` (required): the mainframe user ID, 1–8 characters. It is stored
+  in uppercase.
+- `password` (required): 1–100 characters.
+
+The server checks the endpoint with these credentials before saving, which
+takes up to 10 seconds. The environment is saved whatever the result, and the
+response's `status` shows it.
+
+Response: `201 Created`, with the environment. Errors: `400`, `401`, `403`,
+`404` (unknown organization), `409` (the name is taken in this organization),
+`415`. A real server without `SPOOLIFY_SECRET_KEY` returns `500` and saves
+nothing.
+
+## 26. List an organization's environments
+
+`GET /api/orgs/:id/environments` returns `200 OK` with the organization's
+environments, oldest first. Errors: `401`, `404`.
