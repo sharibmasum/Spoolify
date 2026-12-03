@@ -48,14 +48,18 @@ routes, and `403` when the user's role is too low:
 | Read an organization or its environments | `GET /api/orgs/:id`, `GET /api/orgs/:id/environments` | member of that org |
 | Get the signed-in user | `GET /api/me` | login |
 
-"operator" means operator or admin. A platform admin passes every organization
-route's role check, but not the job, schedule, chain and history checks, which
-use their role like anyone else's. Notification targets (MF-03) don't exist
-yet; they should use `requireRole("admin")` or the org router's `orgWithRole`.
+"operator" means operator or admin, in the organization of the environment
+the request acts in (SPOOL-40, see below). A platform admin passes every
+organization route's role check, but not the job, schedule, chain and history
+checks, which use their role like anyone else's. Notification targets (MF-03)
+don't exist yet; they should use `requireRole("admin")` or the org router's
+`orgWithRole`.
 
 Reading jobs, spool files, history, schedules, and chains, and connecting to
-the job stream do not require a Spoolify session. `DELETE /api/history/:id`
-needed no login before SPOOL-39.
+the job stream do not require a Spoolify session for the default
+organization's environment. Any other organization's environment needs a login
+and membership in that organization ([environments.md](environments.md)).
+`DELETE /api/history/:id` needed no login before SPOOL-39.
 
 ## Roles (SPOOL-39, FR-19)
 
@@ -69,11 +73,15 @@ hiding buttons in the web app (NB-04) is only a convenience.
 - `org_members (username, org_id, role)` (SQLite migration 7): one row per
   user per organization they belong to, so one user can be an admin in one
   organization and a viewer in another.
-- `users.org_id` is the organization the user acts in. Job, schedule, chain
-  and history writes check the role there (and new rows get that `org_id`).
-  Until environment routing (CC-06) gives requests an environment, this is how
-  a request's organization is chosen. There is no API to switch it yet; use
-  `seed-user --org`.
+- Job, schedule, chain and history routes check the role in the organization
+  of the environment the request acts in (SPOOL-40,
+  `server/lib/environment-scope.js`), and new rows get that environment's
+  `org_id`. A user who is an operator in org A and a viewer in org B can submit
+  to A's environments but not B's, whichever organization they act in.
+- `users.org_id` is the organization the user acts in. It picks the
+  environment when a request names none (only when that organization has
+  exactly one), and it is the organization `PATCH /api/users` changes roles in.
+  There is no API to switch it yet; use `seed-user --org`.
 - Organization routes (`/api/orgs/:id/…`) check the role in the organization
   in the path instead.
 - Migration 7 made every existing user an `operator` of their organization,
@@ -104,12 +112,16 @@ organization with `seed-user`. Nothing removes a membership yet.
 ### Code
 
 - `server/lib/auth.js`: `ROLES`, `hasRole(role, minRole)`, and
-  `requireRole(minRole)`, the middleware `index.js` puts on every job,
-  schedule, chain and history write. `currentUser(req)` returns
+  `requireRole(minRole)` (role in the user's active organization; no route
+  uses it since SPOOL-40, it is kept for MF-03's organization-wide routes).
+  `currentUser(req)` returns
   `{ username, orgId, platformAdmin, role, roles }` (`roles` maps each
   organization onto the user's role there), read from the database on every
   request, so a role change applies at once. Sessions still store only the
   username.
+- `server/lib/environment-scope.js`: `createEnvironmentScope(...)("operator")`,
+  the middleware both servers put on every job, schedule, chain and history
+  write: it picks the environment and checks the role in its organization.
 - `server/routes/org-routes.js`: `orgWithRole(req, minRole)` for routes under
   an organization.
 - `server/routes/user-routes.js`: `PATCH /api/users/:username`, mounted by both

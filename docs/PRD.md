@@ -273,7 +273,7 @@ Builds on the existing shapes in [docs/api.md](api.md); only additions/changes a
 
 ### 9.5 Job/history/chain/schedule shapes
 
-Unchanged field-for-field from [docs/api.md](api.md), with one new required field on each: `environmentId`, replacing the implicit "the one mainframe this server talks to." `orgId` is derived from the authenticated user/API key and is never client-supplied.
+Unchanged field-for-field from [docs/api.md](api.md), with one new required field on each: `environmentId`, replacing the implicit "the one mainframe this server talks to." `orgId` is derived server-side from the environment the request acts in (which the authenticated user/API key must be allowed to use) and is never client-supplied.
 
 Phase 1 (FR-15) adds one optional field to job updates on `GET /api/stream` only: `missedStates`, the statuses a job passed through between two real-server polls without being seen (e.g. `["ACTIVE"]`). The mock never sets it, and `GET /api/jobs` never returns it. See [docs/api.md](api.md) §7.
 
@@ -308,7 +308,7 @@ Full detail goes in [docs/api.md](api.md) as each ships; this is the shape of wh
 | `POST /api/jobs/:id/explain` | Run FR-23 AI explanation on a finished job | operator+ |
 | `POST /api/jobs/:id/suggest-fix` | Run FR-24 AI fix suggestion | operator+ |
 | `POST /api/keys` / `DELETE /api/keys/:id` | Create/revoke a service-account API key | org admin |
-| `POST /api/jobs` (extended) | Accepts `environmentId` (required once FR-17 ships) and optional `callbackUrl` | operator+ or valid API key |
+| `POST /api/jobs` (extended) | Accepts `environmentId` and optional `callbackUrl`. `environmentId` is required when the caller's organization has more than one environment, and may be left out when it has exactly one (NFR-01). The same holds for `POST /api/schedules` and `POST /api/chains`, and, as a query parameter, for every job/schedule/chain/history read and `GET /api/stream` (SPOOL-40; [docs/api.md](api.md) "Environment routing") | operator+ in the environment's organization, or valid API key |
 
 Every existing endpoint in [docs/api.md](api.md) keeps working unchanged for a single-org, single-environment deployment through the end of Phase 2 (NFR-01).
 

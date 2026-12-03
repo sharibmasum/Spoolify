@@ -28,12 +28,19 @@ It uses the same base URL and the same responses as the mock, with these differe
 
 - Every route that changes something needs a logged-in session (see "Login"
   below) and returns `401` without one. Jobs, schedules, chains and history
-  also need the `operator` or `admin` role in the user's organization, and
-  return `403` for a `viewer` (see "Roles"). All `GET` routes stay open.
+  also need the `operator` or `admin` role in the organization of the
+  environment they act in, and return `403` for a `viewer` (see "Roles"). `GET`
+  routes need no login for the default organization's environment (see
+  "Environment routing").
+- Jobs run on the environment's own z/OSMF with its own stored credentials.
+  `server/.env`'s mainframe is used only once, at startup, to register the
+  default environment, which needs `SPOOLIFY_SECRET_KEY`. Without it, job
+  routes return `500` saying the environment is not registered.
 - `POST /api/jobs` ignores `owner` and `mockResult`. The owner is the logged-in
   Spoolify user. `GET /api/jobs` still reports the mainframe account as the owner,
   because every job runs under that one account; history keeps the Spoolify user.
-- `GET /api/jobs` without `owner` returns only the logged-in user's jobs.
+- `GET /api/jobs` without `owner` returns only the jobs of the environment's
+  mainframe user.
 - `:id` can also be a bare job ID such as `JOB00015`.
 - Job objects also include `jobName`, which has the same value as `name`.
 - `GET /api/stream` checks the mainframe every 1.5 seconds by default (z/OSMF
@@ -49,7 +56,8 @@ It uses the same base URL and the same responses as the mock, with these differe
   canceled before it ran (for example from Spoolify while still `INPUT`), so
   none of these are flagged.
 - If the mainframe rejects the login, the stream sends `stream-stopped` and stops
-  checking until the server restarts, so that retries cannot lock the account.
+  checking that environment until the server restarts, so that retries cannot
+  lock the account. Other environments' streams keep running.
 - Job history only learns a job's new status when the server sees that job:
   through the stream, `GET /api/jobs`, `GET /api/jobs/:id`, or
   `GET /api/jobs/:id/files`. A job that finishes while nothing is watching keeps
@@ -69,7 +77,8 @@ All responses are JSON except the SSE stream and successful DELETE responses.
   "name": "HELLOJOB",
   "owner": "SHARIB",
   "status": "INPUT",
-  "returnCode": null
+  "returnCode": null,
+  "environmentId": "env_default"
 }
 ```
 
@@ -80,6 +89,7 @@ All responses are JSON except the SSE stream and successful DELETE responses.
 - `status`: `INPUT`, `ACTIVE`, or `OUTPUT`.
 - `returnCode`: null until completion, then a string such as `CC 0000`,
   `CC 0008`, `JCL ERROR`, `ABEND S0C7`, or `CANCELED`.
+- `environmentId`: the environment the job runs in (see "Environment routing").
 
 Submitted jobs progress from INPUT to ACTIVE after about 3 seconds,
 then to OUTPUT after about another 3 seconds. Timer delays are approximate.
@@ -98,14 +108,22 @@ Errors use this shape:
 Common status codes:
 
 - `400 Bad Request`: invalid JSON, request fields, or query parameters.
+- `400 Bad Request` also: `environmentId` is missing while the caller's
+  organization has more than one environment, or is not a string.
 - `401 Unauthorized`: real server only; not logged in (or wrong username or
-  password on `POST /api/login`), or the mainframe rejected the login in `server/.env`.
+  password on `POST /api/login`), or the mainframe rejected the environment's
+  stored login.
 - `403 Forbidden`: logged in, but the user's role doesn't allow this (see "Roles").
-- `404 Not Found`: unknown job, spool file, or route.
-- `409 Conflict`: the job has already finished, so it cannot be canceled.
+- `404 Not Found`: unknown job, spool file, or route, or an environment that
+  doesn't exist or that the caller can't see. A job, schedule, chain or history
+  entry in a different environment is also `404`.
+- `409 Conflict`: the job has already finished, so it cannot be canceled; or
+  the caller's organization has no environment yet.
 - `413 Payload Too Large`: request body exceeds 1 MiB.
 - `415 Unsupported Media Type`: POST request is not application/json.
-- `500 Internal Server Error`: unexpected server failure, or `server/.env` is incomplete.
+- `500 Internal Server Error`: unexpected server failure, or the environment
+  has no usable mainframe connection (for example, the default environment was
+  never registered because `SPOOLIFY_SECRET_KEY` is missing).
 - `502 Bad Gateway`: real server only; the mainframe is unreachable or returned an error.
 
 ## 1. Submit a job
@@ -119,6 +137,8 @@ Body:
   or `$`, followed by letters, digits, `@`, `#`, or `$`. Defaults to SHARIB.
 - `mockResult` (optional, mock only): `CC 0000`, `CC 0008`, `JCL ERROR`,
   or `ABEND S0C7`. Defaults to `CC 0000`.
+- `environmentId` (optional while the caller's organization has one
+  environment): where the job runs. See "Environment routing".
 
 Job names follow the same character rules as owner names.
 Names and owners are normalized to uppercase.
@@ -313,7 +333,8 @@ server when not logged in.
 
 `GET /api/stream`
 
-No request body or parameters.
+No request body. Optional `environmentId` query parameter (see "Environment
+routing"): the stream sends only that environment's jobs.
 
 Example request:
 
@@ -442,7 +463,8 @@ longer knows about the job. The real server's limitation is listed under
   "finishedAt": "2026-11-14T18:02:17.519Z",
   "chainId": null,
   "chainStep": null,
-  "archivedAt": null
+  "archivedAt": null,
+  "environmentId": "env_default"
 }
 ```
 
@@ -460,6 +482,9 @@ longer knows about the job. The real server's limitation is listed under
   otherwise.
 - `archivedAt`: UTC ISO timestamp of when the retention policy archived the
   row, or `null` if it is current.
+- `environmentId`: the environment the job ran in. `null` only for rows of an
+  organization that had no environment when SPOOL-40's migration ran; no
+  environment lists those.
 
 ## 8. List job history
 
@@ -659,7 +684,8 @@ down fires once, as soon as the server starts.
   "lastRunAt": "2026-11-16T07:00:00.004Z",
   "nextRunAt": "2026-11-17T07:00:00.000Z",
   "lastJobId": "NIGHTLY-JOB00021",
-  "lastError": null
+  "lastError": null,
+  "environmentId": "env_default"
 }
 ```
 
@@ -669,6 +695,8 @@ down fires once, as soon as the server starts.
 - `lastJobId`: API `id` of the job most recently submitted by this schedule.
 - `lastError`: message from the most recent failed fire, cleared by the next
   successful one.
+- `environmentId`: the environment the schedule was created in. It always
+  fires there.
 - All times are UTC ISO timestamps.
 
 ## 14. Create a schedule
@@ -688,6 +716,8 @@ down fires once, as soon as the server starts.
   month, day of week). A seconds field is not accepted.
 - `runAt`: ISO date-time with a time zone, in the future.
 - `name` (optional): up to 100 characters. Defaults to the JCL job name.
+- `environmentId` (optional while the caller's organization has one
+  environment): where the schedule fires. See "Environment routing".
 
 Send exactly one of `cron` and `runAt`.
 
@@ -764,6 +794,7 @@ job was still running becomes `failed`, and steps not yet submitted become
   "error": "Step 2 ended with CC 0008",
   "createdAt": "2026-11-22T18:02:11.482Z",
   "finishedAt": "2026-11-22T18:02:29.519Z",
+  "environmentId": "env_default",
   "steps": [
     {
       "step": 0,
@@ -798,6 +829,8 @@ job was still running becomes `failed`, and steps not yet submitted become
 - `finishedAt`: when the chain stopped, or `null` while it is running. A
   canceled chain gets `finishedAt` when it is canceled, even if its last job is
   still running.
+- `environmentId`: the environment the chain was started in. Every step is
+  submitted and followed there.
 - `steps`: every step, in run order, including steps that were never submitted.
   - `step`: 0-based position. `name`: the step's JCL job name.
   - `state`:
@@ -827,6 +860,8 @@ job was still running becomes `failed`, and steps not yet submitted become
 - Mock only: a step can instead be an object with `jcl` and `mockResult`
   (same values as `POST /api/jobs`), to choose how that step ends:
   `{ "jcl": "//SORT JOB ...", "mockResult": "CC 0008" }`.
+- `environmentId` (optional while the caller's organization has one
+  environment): where every step runs. See "Environment routing".
 
 Response: `202 Accepted`, with the chain and a `Location` header. The first
 step is already `running`. Invalid input returns `400`, and no step is
@@ -856,9 +891,8 @@ jobs this chain submitted, in step order, or `404`.
 
 An organization is a team sharing this deployment. An environment is one z/OSMF
 endpoint the organization uses. [environments.md](environments.md) explains the
-model, the health checks and the migration. Until environment routing lands
-(CC-06), the job, schedule and chain routes above still use the one mainframe
-in `server/.env`.
+model, the health checks and the migration. How the job, schedule, chain and
+history routes pick an environment is under "Environment routing" below.
 
 All four routes need a login (`401` without one). Creating needs a platform
 admin (`403` otherwise). Registering an environment needs the `admin` role in
@@ -968,8 +1002,10 @@ to. One user can have different roles in different organizations.
 
 On the real server, a `viewer` gets `403` from every route that changes
 something. Jobs, schedules, chains and history are checked against the role in
-the user's own organization (`orgId` from `GET /api/me`). Organization routes
-are checked against the role in the organization in the path.
+the organization of the environment the request acts in (see "Environment
+routing"), so a user can be an operator in one organization's environments and
+a viewer in another's. Organization routes are checked against the role in the
+organization in the path.
 
 The mock's job, schedule, chain and history routes stay open to everyone.
 Every mock login is an `admin` (and a platform admin) of `org_default`, so the
@@ -1004,3 +1040,52 @@ Response: `200 OK`.
 Errors: `400` (missing, unknown or extra field), `401`, `403`, `404` (the user
 isn't a member of the caller's organization), `409` (the change would leave
 the organization with no admin), `415`.
+
+## Environment routing
+
+Since SPOOL-40 (FR-20, PRD §9.5), every job, schedule, chain and history route,
+and the job stream, works in one environment. A request sees only that
+environment's jobs, schedules, chains and history, and anything it creates runs
+there. [environments.md](environments.md) explains the rules in more detail.
+
+**Choosing the environment.** Send `environmentId`:
+
+- in the JSON body of `POST /api/jobs`, `POST /api/schedules` and
+  `POST /api/chains`, next to the other fields;
+- as a query parameter everywhere else, for example
+  `GET /api/history?environmentId=env_2a91c3d4` or
+  `PATCH /api/schedules/3?environmentId=env_2a91c3d4`.
+
+Either place works on any route. When it is left out:
+
+| Caller's organization has | The request uses |
+| --- | --- |
+| One environment | That environment |
+| More than one | Nothing: `400` (`environmentId is required`) |
+| None | Nothing: `409` |
+
+The caller's organization is the logged-in user's `orgId` (`GET /api/me`), or
+`org_default` without a login. So a deployment with one environment works
+exactly as before, with no `environmentId` anywhere (NFR-01). On a real server
+whose default organization has no environment yet, reads still work (old rows
+are in `env_default`), and job routes return `500`.
+
+**Who can use an environment.** Members of its organization (any role) and
+platform admins can read it. Without a login, only the default organization's
+environments can be read. Any other environment, or an unknown ID, is `404`.
+Writes also need the `operator` role in the environment's organization (see
+"Roles").
+
+**Things in another environment are not found.** `GET`, `PATCH`, `DELETE` and
+cancel on a job, schedule, chain or history entry from a different environment
+return `404`, as if it didn't exist.
+
+**Schedules and chains keep their environment.** A schedule fires in the
+environment it was created in, and a chain runs every step in the environment
+it was started in, whoever looks at them and whatever their organization later
+has.
+
+The mock follows the same rules with its own in-memory environments. Each mock
+environment is a separate simulated mainframe. Its writes need no login, and a
+mock login is a platform admin, so it can use every mock environment.
+

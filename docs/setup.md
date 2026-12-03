@@ -192,6 +192,9 @@ Environment credentials (organizations and environments, [environments.md](envir
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-With the key set, the first start copies the mainframe in `server/.env` into the `default` environment of the
-`Default` organization. Without it, the server still runs, but environments can't be registered. Keep the key: if
-you lose it, every environment's credentials have to be entered again. The mock server doesn't need it.
+With the key set, the first start copies the mainframe in `server/.env` into the `default` environment (ID
+`env_default`) of the `Default` organization. Since SPOOL-40, jobs, schedules and chains run only through
+registered environments, so **the real server needs this key to submit or read jobs**. Without it, the server
+starts and history, schedules and chains are readable, but job routes return `500` ("environment env_default is not
+registered"). Add the key and restart to fix that. Keep the key: if you lose it, every environment's credentials
+have to be entered again. The mock server doesn't need it.
