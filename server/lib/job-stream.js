@@ -39,11 +39,13 @@ export function missedStatuses(previousStatus, job) {
   return LIFECYCLE.slice(from + 1, to);
 }
 
-// Dependencies and timing are injectable so the stream's polling and failure
-// behavior can be tested without connecting to a mainframe.
+// One environment's stream. getJobs() lists that environment's jobs in z/OSMF's
+// shape; mapJob turns one into the API shape. Dependencies and timing are
+// injectable so the stream's polling and failure behavior can be tested without
+// connecting to a mainframe.
 export function createJobStream({
-  getJobs = () => GetJobs.getJobsByParameters(buildSession(), {}),
-  mapJob = toApiJob,
+  getJobs,
+  mapJob,
   record = (job) => recordStatus(job, HISTORY_SOURCE),
   pollMs = POLL_MS,
   heartbeatMs = HEARTBEAT_MS,
@@ -137,6 +139,30 @@ export function createJobStream({
   return { handleStream, publishJob };
 }
 
-const jobStream = createJobStream();
-export const handleStream = jobStream.handleStream;
-export const publishJob = jobStream.publishJob;
+// GET /api/stream for every environment (SPOOL-40). Each environment gets its own
+// stream, created on first use: its own poll of its own mainframe, its own
+// listeners, and its own stop after a rejected login, so one environment's
+// jobs never reach another environment's listeners.
+export function createEnvironmentStreams({ source = HISTORY_SOURCE } = {}) {
+  const streams = new Map(); // environment id -> stream
+
+  function streamFor(environmentId) {
+    if (!streams.has(environmentId)) {
+      streams.set(
+        environmentId,
+        createJobStream({
+          getJobs: () => GetJobs.getJobsByParameters(buildSession(environmentId), {}),
+          mapJob: (job) => toApiJob(job, environmentId),
+          record: (job) => recordStatus(job, source),
+        })
+      );
+    }
+    return streams.get(environmentId);
+  }
+
+  return {
+    // Needs req.environment (lib/environment-scope.js).
+    handleStream: (req, res) => streamFor(req.environment.id).handleStream(req, res),
+    publishJob: (job) => streams.get(job.environmentId)?.publishJob(job),
+  };
+}

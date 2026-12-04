@@ -1,12 +1,16 @@
 import express from "express";
 import cookieParser from "cookie-parser";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mockJobs } from "../web/src/lib/mockJobs.js";
 import { createChainRouter } from "./routes/chain-routes.js";
-import { recordStatus, recordSubmitted } from "./lib/db.js";
+import { DEFAULT_ENVIRONMENT_ID, DEFAULT_ORG_ID, recordStatus, recordSubmitted } from "./lib/db.js";
+import { createEnvironmentScope } from "./lib/environment-scope.js";
+import { EnvironmentError } from "./lib/environments.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
 import { createChainRunner } from "./lib/jobChains.js";
+import { createOrgRouter } from "./routes/org-routes.js";
 import { createScheduleRouter } from "./routes/schedule-routes.js";
+import { createUserRouter } from "./routes/user-routes.js";
 import { createScheduler } from "./lib/scheduler.js";
 import { SESSION_COOKIE, normalizeUsername } from "./lib/auth.js";
 
@@ -17,13 +21,25 @@ const port = process.env.MOCK_PORT || 4000;
 
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
-app.use(createHistoryRouter(HISTORY_SOURCE));
 
 // The mock has no real user database, so login accepts any username in the
 // valid format with any non-empty password (no bcrypt/db round-trip) — just
 // enough so the Login UI and session cookie work the same way they do
 // against the real server, without needing `npm run seed-user` first.
 const mockSessions = new Map(); // token -> username
+// Roles in the default organization (SPOOL-39). A user joins as an admin the first
+// time they log in, so every mock feature works without setup.
+// PATCH /api/users/:username changes these; the mock's job, schedule, chain and
+// history routes stay open to everyone, as they were before roles.
+const mockRoles = new Map(); // username -> role
+
+function mockUser(req) {
+  const token = req.cookies?.[SESSION_COOKIE];
+  const username = token ? mockSessions.get(token) : undefined;
+  if (!username) return null;
+  const role = mockRoles.get(username);
+  return { username, orgId: DEFAULT_ORG_ID, platformAdmin: true, role, roles: { [DEFAULT_ORG_ID]: role } };
+}
 
 app.post("/api/login", (req, res) => {
   const { username, password } = req.body ?? {};
@@ -34,6 +50,7 @@ app.post("/api/login", (req, res) => {
 
   const token = randomUUID();
   mockSessions.set(token, name);
+  if (!mockRoles.has(name)) mockRoles.set(name, "admin");
   res.cookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", path: "/" });
   res.json({ username: name });
 });
@@ -46,15 +63,80 @@ app.post("/api/logout", (req, res) => {
 });
 
 app.get("/api/me", (req, res) => {
-  const token = req.cookies?.[SESSION_COOKIE];
-  const username = token ? mockSessions.get(token) : undefined;
-  if (!username) return res.status(401).json({ error: "Not logged in" });
-  res.json({ username });
+  const user = mockUser(req);
+  if (!user) return res.status(401).json({ error: "Not logged in" });
+  res.json({ username: user.username, orgId: user.orgId, role: user.role });
 });
 
-// Copy seed data so this server can change it independently.
-const jobs = new Map(mockJobs.map((job) => [job.id, { ...job }]));
-const clients = new Set();
+app.use(
+  createUserRouter({
+    currentUser: mockUser,
+    setRole(orgId, username, role) {
+      if (orgId !== DEFAULT_ORG_ID || !mockRoles.has(username)) return "not_member";
+      const admins = [...mockRoles.values()].filter((r) => r === "admin").length;
+      if (mockRoles.get(username) === "admin" && role !== "admin" && admins === 1) return "last_admin";
+      mockRoles.set(username, role);
+      return "ok";
+    },
+  })
+);
+
+// Organizations and environments (SPOOL-38), kept in memory like the mock's jobs.
+// Every mock login is a platform admin in the default organization, which starts
+// with one environment, as a migrated real install does. Environments are always
+// healthy and their credentials are checked for shape, then dropped.
+const startedAt = new Date().toISOString();
+const mockOrgs = new Map([[DEFAULT_ORG_ID, { id: DEFAULT_ORG_ID, name: "Default", createdAt: startedAt }]]);
+const mockEnvironments = [
+  {
+    id: DEFAULT_ENVIRONMENT_ID,
+    orgId: DEFAULT_ORG_ID,
+    name: "default",
+    zosmfBaseUrl: "https://zosmf.mock.invalid",
+    status: "healthy",
+    lastCheckedAt: startedAt,
+  },
+];
+const mockId = (prefix) => `${prefix}_${randomBytes(4).toString("hex")}`;
+
+const mockEnvironmentStore = {
+  createOrganization(name) {
+    const org = { id: mockId("org"), name, createdAt: new Date().toISOString() };
+    mockOrgs.set(org.id, org);
+    return org;
+  },
+  getOrganization: (id) => mockOrgs.get(id) ?? null,
+  listEnvironments: (orgId) => mockEnvironments.filter((env) => env.orgId === orgId),
+  getEnvironment: (id) => mockEnvironments.find((env) => env.id === id) ?? null,
+  async createEnvironment(orgId, { name, zosmfBaseUrl }) {
+    if (mockEnvironments.some((env) => env.orgId === orgId && env.name === name)) {
+      throw new EnvironmentError(409, `This organization already has an environment named ${name}`);
+    }
+    const env = {
+      id: mockId("env"),
+      orgId,
+      name,
+      zosmfBaseUrl,
+      status: "healthy",
+      lastCheckedAt: new Date().toISOString(),
+    };
+    mockEnvironments.push(env);
+    return env;
+  },
+};
+app.use(createOrgRouter(mockEnvironmentStore, { currentUser: mockUser }));
+
+// Environment routing (SPOOL-40) works as on the real server: every job,
+// schedule, chain and history route sees only one environment, chosen the same
+// way (lib/environment-scope.js). Each mock environment is its own simulated
+// mainframe. Writes still need no login and no role, as before roles.
+const open = createEnvironmentScope({ store: mockEnvironmentStore, currentUser: mockUser })();
+app.use(createHistoryRouter(HISTORY_SOURCE, { read: open, write: open }));
+
+// Copy seed data so this server can change it independently. The seed jobs are
+// in the default environment.
+const jobs = new Map(mockJobs.map((job) => [job.id, { ...job, environmentId: DEFAULT_ENVIRONMENT_ID }]));
+const clients = new Map(); // SSE response -> the environment it listens to
 const timers = new Map();
 const results = new Map();
 const submittedJcl = new Map();
@@ -70,13 +152,12 @@ const allowedResults = new Set([
 let nextJobNumber =
   Math.max(...mockJobs.map((job) => Number(job.jobId.slice(3)))) + 1;
 
-function broadcast(data, event) {
-  const message =
-    (event ? `event: ${event}\n` : "") +
-    `data: ${JSON.stringify(data)}\n\n`;
+// Sends a job change to the stream clients listening to that job's environment.
+function broadcast(job) {
+  const message = `data: ${JSON.stringify(job)}\n\n`;
 
-  for (const client of clients) {
-    client.write(message);
+  for (const [client, environmentId] of clients) {
+    if (environmentId === job.environmentId) client.write(message);
   }
 }
 
@@ -100,10 +181,11 @@ function schedule(job) {
   timers.set(job.id, timer);
 }
 
+// A job in another environment is not found, as on the real server.
 function findJob(req, res, next) {
   const job = jobs.get(req.params.id);
 
-  if (!job) {
+  if (!job || job.environmentId !== req.environment.id) {
     return res.status(404).json({ error: "Job not found" });
   }
 
@@ -157,7 +239,7 @@ function spoolFiles(job) {
   ];
 }
 
-app.get("/api/stream", (req, res) => {
+app.get("/api/stream", open, (req, res) => {
   res.set({
     "Content-Type": "text/event-stream",
     "Cache-Control": "no-cache",
@@ -175,7 +257,7 @@ app.get("/api/stream", (req, res) => {
       })}\n\n`,
     );
   } else {
-    clients.add(res);
+    clients.set(res, req.environment.id);
   }
 
   const heartbeat = setInterval(() => {
@@ -191,9 +273,9 @@ app.get("/api/stream", (req, res) => {
 class SubmitError extends Error {}
 
 // The one submit path: POST /api/jobs, the scheduler and job chains all call this.
-// tags say what submitted the job; see recordSubmitted.
-// Throws SubmitError (a 400) for bad input.
-function submitJcl({ jcl, owner = "SHARIB", mockResult = "CC 0000" }, tags = {}) {
+// tags say where the job runs (environmentId, orgId) and what submitted it; see
+// recordSubmitted. Throws SubmitError (a 400) for bad input.
+function submitJcl({ jcl, owner = "SHARIB", mockResult = "CC 0000" }, tags) {
   if (typeof jcl !== "string" || !jcl.trim()) {
     throw new SubmitError("jcl must be a nonempty string");
   }
@@ -222,6 +304,7 @@ function submitJcl({ jcl, owner = "SHARIB", mockResult = "CC 0000" }, tags = {})
     owner: owner.toUpperCase(),
     status: "INPUT",
     returnCode: null,
+    environmentId: tags.environmentId,
   };
 
   jobs.set(job.id, job);
@@ -237,18 +320,18 @@ function submitJcl({ jcl, owner = "SHARIB", mockResult = "CC 0000" }, tags = {})
 const scheduler = createScheduler({
   source: HISTORY_SOURCE,
   // The mock has no login, so scheduled jobs get the same default owner as a manual submit.
-  submit: async (jcl, { scheduleId }) => submitJcl({ jcl }, { scheduleId }),
+  submit: async (jcl, { owner, ...tags }) => submitJcl({ jcl }, tags),
 });
-app.use(createScheduleRouter(scheduler, HISTORY_SOURCE));
+app.use(createScheduleRouter(scheduler, HISTORY_SOURCE, { read: open, write: open }));
 
 const chains = createChainRunner({
   source: HISTORY_SOURCE,
   // Like scheduled jobs, chain steps get the default owner. step.mockResult
   // picks how the step ends, so a chain that stops partway can be tried out.
-  submit: async ({ jcl, mockResult }, { chainId, chainStep }) => submitJcl({ jcl, mockResult }, { chainId, chainStep }),
-  getJob: async (id) => {
+  submit: async ({ jcl, mockResult }, { owner, ...tags }) => submitJcl({ jcl, mockResult }, tags),
+  getJob: async (id, environmentId) => {
     const job = jobs.get(id);
-    if (!job) throw Object.assign(new Error("Job not found"), { status: 404 });
+    if (!job || job.environmentId !== environmentId) throw Object.assign(new Error("Job not found"), { status: 404 });
     return { ...job };
   },
   // Mock jobs change status every 3 seconds.
@@ -256,11 +339,13 @@ const chains = createChainRunner({
 });
 app.use(
   createChainRouter(chains, {
+    read: open,
+    write: open,
     stepFields: { mockResult: (value) => (allowedResults.has(value) ? null : "Invalid mockResult") },
   })
 );
 
-app.post("/api/jobs", (req, res) => {
+app.post("/api/jobs", open, (req, res) => {
   if (!req.is("application/json")) {
     return res.status(415).json({
       error: "Content-Type must be application/json",
@@ -269,7 +354,7 @@ app.post("/api/jobs", (req, res) => {
 
   let job;
   try {
-    job = submitJcl(req.body);
+    job = submitJcl(req.body, { environmentId: req.environment.id, orgId: req.environment.orgId });
   } catch (error) {
     if (!(error instanceof SubmitError)) throw error;
     return res.status(400).json({ error: error.message });
@@ -278,8 +363,9 @@ app.post("/api/jobs", (req, res) => {
   res.location(`/api/jobs/${job.id}`).status(201).json(job);
 });
 
-app.get("/api/jobs", (req, res) => {
-  const allowed = new Set(["owner", "name", "status"]);
+app.get("/api/jobs", open, (req, res) => {
+  // environmentId is read by the environment scope.
+  const allowed = new Set(["owner", "name", "status", "environmentId"]);
 
   for (const [key, value] of Object.entries(req.query)) {
     if (!allowed.has(key) || typeof value !== "string") {
@@ -297,6 +383,7 @@ app.get("/api/jobs", (req, res) => {
 
   const matchingJobs = [...jobs.values()].filter(
     (job) =>
+      job.environmentId === req.environment.id &&
       (owner === undefined || job.owner === owner) &&
       (name === undefined || job.name.includes(name)) &&
       (status === undefined || job.status === status),
@@ -305,16 +392,16 @@ app.get("/api/jobs", (req, res) => {
   res.json(matchingJobs);
 });
 
-app.get("/api/jobs/:id", findJob, (req, res) => {
+app.get("/api/jobs/:id", open, findJob, (req, res) => {
   res.json(req.job);
 });
 
-app.get("/api/jobs/:id/files", findJob, (req, res) => {
+app.get("/api/jobs/:id/files", open, findJob, (req, res) => {
   const files = spoolFiles(req.job).map(({ content, ...metadata }) => metadata);
   res.json(files);
 });
 
-app.get("/api/jobs/:id/files/:fileId", findJob, (req, res) => {
+app.get("/api/jobs/:id/files/:fileId", open, findJob, (req, res) => {
   const file = spoolFiles(req.job).find(
     (entry) => entry.id === req.params.fileId,
   );
@@ -326,7 +413,7 @@ app.get("/api/jobs/:id/files/:fileId", findJob, (req, res) => {
   res.json(file);
 });
 
-app.delete("/api/jobs/:id", findJob, (req, res) => {
+app.delete("/api/jobs/:id", open, findJob, (req, res) => {
   const { job } = req;
 
   if (job.status === "OUTPUT") {

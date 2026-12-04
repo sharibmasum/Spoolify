@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordStatus, recordSubmitted } from "../lib/db.js";
 import { createChainRunner, passed } from "../lib/jobChains.js";
 import { createChainRouter } from "../routes/chain-routes.js";
+import { defaultEnvironment } from "../lib/environment-scope.js";
 
 // Covers /api/chains (docs/api.md §Job chains) and the chain state machine:
 // step transitions, the CC 0004 threshold, cancel, the 30-minute step timeout,
@@ -51,15 +52,18 @@ function startServer({ source = `test-${(sourceCounter += 1)}`, username } = {})
 
   const chains = createChainRunner({ source, submit, getJob, pollMs: POLL_MS });
   chains.start();
+  // The default environment, plus a logged-in user if the test names one.
   const requireAuth = username
-    ? (req, res, next) => {
-        req.username = username;
-        next();
-      }
-    : undefined;
+    ? [
+        (req, res, next) => {
+          req.username = username;
+          next();
+        },
+      ]
+    : [];
   const app = express();
   app.use(express.json());
-  app.use(createChainRouter(chains, { requireAuth, stepFields: { result: () => null } }));
+  app.use(createChainRouter(chains, { write: [defaultEnvironment, ...requireAuth], stepFields: { result: () => null } }));
   return { source, submit, getJob, jobs, chains, api: request(app) };
 }
 
@@ -104,7 +108,7 @@ describe("POST /api/chains", () => {
     expect(server.submit).toHaveBeenCalledTimes(1);
     expect(server.submit).toHaveBeenCalledWith(
       { jcl: jcl("EXTRACT"), name: "EXTRACT" },
-      { owner: null, chainId: res.body.id, chainStep: 0 }
+      { owner: null, chainId: res.body.id, chainStep: 0, environmentId: "env_default", orgId: "org_default" }
     );
   });
 

@@ -75,6 +75,7 @@ describe("GET /api/history", () => {
       chainId: null,
       chainStep: null,
       archivedAt: null,
+      environmentId: "env_default",
     });
     expect(entry).not.toHaveProperty("jcl");
   });

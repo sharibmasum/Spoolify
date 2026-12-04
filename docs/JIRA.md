@@ -83,7 +83,9 @@ The setup tickets point here.
 
 ```
 # Phase 2 — organizations/environments (CC-04)
-# none required yet; environment credentials are stored per-row in the DB, not in .env
+# Environment credentials are stored per row in the DB, encrypted with this key (docs/environments.md)
+SPOOLIFY_SECRET_KEY=        # 64 hex characters
+ENV_HEALTH_CHECK_MS=        # optional, default 300000
 
 # Phase 2 — AI assist (RA-03), off by default per org
 LLM_PROVIDER=

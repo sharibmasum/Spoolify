@@ -1,9 +1,11 @@
 import express from "express";
 import { deleteHistory, getHistory, listHistory } from "../lib/db.js";
+import { defaultEnvironment } from "../lib/environment-scope.js";
 
 // GET /api/history uses the same filters as GET /api/jobs, plus a date range and
 // archived (true lists only rows the retention policy archived).
-const HISTORY_FILTERS = new Set(["owner", "name", "status", "from", "to", "archived"]);
+// environmentId is read by the environment scope, not here.
+const HISTORY_FILTERS = new Set(["owner", "name", "status", "from", "to", "archived", "environmentId"]);
 const JOB_STATUSES = ["INPUT", "ACTIVE", "OUTPUT"];
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_TIME = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -68,23 +70,27 @@ function parseHistoryFilters(query) {
 
 // Mounted by both servers. source keeps mock and mainframe history apart
 // in the shared database file.
-export function createHistoryRouter(source) {
+// read and write are the environment scopes from lib/environment-scope.js: every
+// route sees only the rows of req.environment (SPOOL-40). write also gates
+// deleting a row (the real server needs an operator, SPOOL-39); the mock's
+// needs no login.
+export function createHistoryRouter(source, { read = defaultEnvironment, write = defaultEnvironment } = {}) {
   const router = express.Router();
 
-  router.get("/api/history", (req, res) => {
+  router.get("/api/history", read, (req, res) => {
     const { filters, error } = parseHistoryFilters(req.query);
     if (error) return badRequest(res, error);
-    res.json(listHistory(filters, source));
+    res.json(listHistory(filters, source, req.environment.id));
   });
 
-  router.get("/api/history/:id", (req, res) => {
-    const entry = HISTORY_ID.test(req.params.id) ? getHistory(Number(req.params.id), source) : null;
+  router.get("/api/history/:id", read, (req, res) => {
+    const entry = HISTORY_ID.test(req.params.id) ? getHistory(Number(req.params.id), source, req.environment.id) : null;
     if (!entry) return notFound(res);
     res.json(entry);
   });
 
-  router.delete("/api/history/:id", (req, res) => {
-    if (!HISTORY_ID.test(req.params.id) || !deleteHistory(Number(req.params.id), source)) {
+  router.delete("/api/history/:id", write, (req, res) => {
+    if (!HISTORY_ID.test(req.params.id) || !deleteHistory(Number(req.params.id), source, req.environment.id)) {
       return notFound(res);
     }
     res.status(204).end();

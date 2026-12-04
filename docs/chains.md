@@ -43,9 +43,19 @@ On startup, each server marks its chains that were still `running` as
 as `skipped`. The chain does not resume. A job already submitted to the
 mainframe can keep running independently.
 
+## Environments
+
+Every chain belongs to one environment (SPOOL-40, see
+[environments.md](environments.md)): the one `POST /api/chains` was scoped to.
+Every step is submitted to that environment and its job followed there, so a
+chain never runs in another environment. Listing, reading, cancelling and the
+chain's history only see the request's environment; a chain from another
+environment is `404`.
+
 ## Login and ownership
 
-The real server requires a Spoolify session to start or cancel a chain.
+The real server requires a Spoolify session and the `operator` role in the
+environment's organization to start or cancel a chain.
 The user who starts it becomes the owner of the chain and all its jobs.
 The mock allows either action without a session. Its chains have
 `owner: null`, and their jobs use the mock's default job owner.

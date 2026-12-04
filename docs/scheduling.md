@@ -45,10 +45,22 @@ whether the submission succeeds or fails. Resuming a one-off whose `runAt`
 has passed returns `409`. Deleting a schedule leaves its existing job
 history intact.
 
+## Environments
+
+Every schedule belongs to one environment (SPOOL-40, see
+[environments.md](environments.md)): the one `POST /api/schedules` was scoped
+to, through `environmentId` or the caller's only environment. It always fires
+there: `fire()` passes the row's own `environment_id`, so the person looking at
+it, a restart, or later changes to the organization never move it. Listing,
+reading, pausing, resuming and deleting only see the request's environment; a
+schedule from another environment is `404`. Its jobs and history rows are in
+the same environment.
+
 ## Login and ownership
 
 On the real server, creating, pausing, resuming, and deleting a schedule
-require a Spoolify session. The creator becomes the owner of the schedule
+require a Spoolify session and the `operator` role in the environment's
+organization. The creator becomes the owner of the schedule
 and of every job it submits.
 
 The mock schedule routes work without a session. Mock schedules have
