@@ -11,6 +11,7 @@
     "mock": "node mock-server.js",
     "seed-user": "node scripts/seed-user.js",
     "test:mainframe": "node scripts/test-mainframe-connection.js",
+    "notify:test": "node scripts/send-test-notification.js",
     "test": "vitest run"
   },
   "dependencies": {
@@ -23,9 +24,11 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
-    "node-cron": "^4.6.0"
+    "node-cron": "^4.6.0",
+    "nodemailer": "10.6.0"
   },
   "devDependencies": {
+    "smtp-server": "3.21.6",
     "supertest": "7.1.4",
     "vitest": "3.2.4"
   }

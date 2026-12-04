@@ -1,0 +1,47 @@
+# Runs the server and web `npm test` suites on every pull request (RA-02,
+# PRD NFR-07). Both jobs must be required status checks on `main` so a
+# failing test blocks the merge; see docs/testing.md ("CI"). Browser e2e
+# runs separately in test.yml (web-smoke).
+name: Unit tests
+
+on:
+  pull_request:
+
+# A new push to the same PR cancels the run it replaces.
+concurrency:
+  group: unit-tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  server-tests:
+    runs-on: ubuntu-latest
+    # NFR-07: the suite must finish in under 5 minutes.
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  web-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
