@@ -1,20 +1,22 @@
 import "dotenv/config";
-import { sendWebhook } from "../lib/notifications.js";
+import { sendEmail, sendWebhook } from "../lib/notifications.js";
 
-// Sends one sample job-failure notification to a real webhook, through the same
-// delivery code (and retries) the server uses. For checking a Slack/Discord/
-// Teams webhook end to end (Gate T3) before notifications are wired to real jobs.
+// Sends one sample job-failure notification through the same delivery code (and
+// retries) the server uses. For checking a real webhook (Gate T3) and real email
+// end to end before notifications are wired to real jobs.
 //
-// Usage: put a throwaway webhook URL in server/.env as TEST_WEBHOOK_URL
-// (never a real team channel, docs/JIRA.md §2.1), then:
-//   npm run notify:test
+// Usage: set one or both of these in server/.env, then run `npm run notify:test`:
+//   TEST_WEBHOOK_URL  a throwaway Slack/Discord/Teams webhook URL (never a real
+//                     team channel, docs/JIRA.md §2.1)
+//   TEST_EMAIL_TO     an address to email; needs SMTP_URL set too
 //
-// The URL is read from .env, not the command line, so its secret never lands in
-// shell history.
+// Values come from .env, not the command line, so secrets never land in shell
+// history.
 
-const url = process.env.TEST_WEBHOOK_URL?.trim();
-if (!url) {
-  console.error("Set TEST_WEBHOOK_URL in server/.env to a throwaway webhook URL first.");
+const webhookUrl = process.env.TEST_WEBHOOK_URL?.trim();
+const emailTo = process.env.TEST_EMAIL_TO?.trim();
+if (!webhookUrl && !emailTo) {
+  console.error("Set TEST_WEBHOOK_URL and/or TEST_EMAIL_TO in server/.env first (see docs/notifications.md).");
   process.exit(1);
 }
 
@@ -31,13 +33,21 @@ const event = {
   },
 };
 
-const started = Date.now();
-const result = await sendWebhook(url, event, { targetId: "TEST_WEBHOOK_URL" });
-const seconds = ((Date.now() - started) / 1000).toFixed(1);
-
-if (result.status === "delivered") {
-  console.log(`Delivered on attempt ${result.attempts} after ${seconds} s. Check the channel for the message.`);
-} else {
-  console.error(`Not delivered after ${result.attempts} attempts (${seconds} s): ${result.lastError}`);
-  process.exit(1);
+async function trySend(label, send) {
+  const started = Date.now();
+  const result = await send();
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
+  if (result.status === "delivered") {
+    console.log(`${label}: delivered on attempt ${result.attempts} after ${seconds} s.`);
+    return true;
+  }
+  console.error(`${label}: not delivered after ${result.attempts} attempt(s) (${seconds} s): ${result.lastError}`);
+  return false;
 }
+
+const results = await Promise.all([
+  webhookUrl && trySend("Webhook", () => sendWebhook(webhookUrl, event, { targetId: "TEST_WEBHOOK_URL" })),
+  emailTo && trySend("Email", () => sendEmail(emailTo, event, { targetId: "TEST_EMAIL_TO" })),
+]);
+
+if (results.includes(false)) process.exit(1);

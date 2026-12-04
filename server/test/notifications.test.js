@@ -224,7 +224,7 @@ describe("secrets (NFR-06)", () => {
     });
 
     const result = await sendWebhook(url, JOB_FAILED, FAST);
-    expect(result.lastError).toBe("fetch failed for <webhook URL>");
+    expect(result.lastError).toBe("fetch failed for <secret>");
     expect(getLogs().join("\n")).not.toContain("SECRETTOKEN");
   });
 });
