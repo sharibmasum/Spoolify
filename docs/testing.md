@@ -11,6 +11,27 @@ cd web && npm install && npm test
 
 `npm test` runs `vitest run` once in each package. `npx vitest` (no `run`) watches files and re-runs on change.
 
+## CI
+
+`.github/workflows/unit-tests.yml` (RA-02, PRD NFR-07) runs on every pull
+request, as two parallel jobs:
+
+- `server-tests`: `npm ci` and `npm test` in `server/`.
+- `web-tests`: `npm ci` and `npm test` in `web/`.
+
+Each job times out after 5 minutes, so a run that breaks NFR-07's limit fails
+instead of passing slowly. A new push to the same PR cancels the older run.
+New test files are picked up automatically: anything `npm test` runs, CI runs.
+Browser e2e is not part of this workflow; it runs as `web-smoke` in
+`test.yml` (see Browser smoke tests).
+
+**Blocking merges needs branch protection, set by a repository admin** (the
+workflow can't do it itself). In GitHub: Settings → Branches → add a rule for
+`main` → turn on "Require status checks to pass before merging" → search for
+and add `server-tests` and `web-tests` (and `web-smoke` if the browser suite
+should block too). A check only shows up in that search after it has run once
+on a PR.
+
 ## Layout
 
 - `server/vitest.config.js` — picks up `server/test/**/*.test.js` and loads `test/setup.js` first.
@@ -75,4 +96,4 @@ chain, and cron schedule creation. The `web-smoke` job in
 - When a test passes on its first run, break the code it covers once to see it fail. The scheduler suite was checked this way against: `lastError` not cleared, no `409`, missed one-off not fired on restart, cron catching up on restart, and pause not stopping. The chain suite was checked against: a `CC 0008` pass threshold, a 60-minute or missing timeout, restart doing nothing or leaving the step `running`, cancel not stopping the next step or being overwritten by the step's result, and retrying a 401/404 lookup. The history suites were checked against: deleting past the row limit instead of archiving, `to=<date>` not covering the whole day, the `archived` filter ignored, the age limit ignored, and `name` matching exactly instead of as a substring. The mock-server suite was checked against: `returnCode` renamed on the mock only, `owner` dropped from the real `toApiJob`, an extra field added on the mock only, `mockResult` ignored (only the three non-default values fail), and the mock's `stream-stopped` text drifting from the real server's.
 - **Stray `401`/`404` on macOS.** `request(app)` listens on every interface but connects to `127.0.0.1`, so a request can reach another process that holds the same port number on IPv4 (a dev server, another test worker). It shows up as roughly 1 failed run in 25 across any suite. The history suites avoid it with a `serve(app)` helper that listens on `127.0.0.1` itself; the older suites still use `request(app)`.
 - Fake-timer ordering matters: a job's finish timer and the chain's poll timer can land on the same millisecond. Assert on states just *before* a boundary (`RUN_MS - 1`), not exactly on it.
-- CI wiring for `npm test` (server and web unit/component suites) on every PR is RA-02, not in place yet — only the `web-smoke` Playwright job in `.github/workflows/test.yml` currently runs in CI.
+- A check that isn't marked required in branch protection still shows a red ✗ on a failing PR, but GitHub lets the PR merge anyway. See CI.
