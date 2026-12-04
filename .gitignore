@@ -27,3 +27,5 @@ server/spoolify.db*
 # Playwright output
 web/playwright-report/
 web/test-results/
+# Local agent prompts (not shared)
+.claude/prompts/
