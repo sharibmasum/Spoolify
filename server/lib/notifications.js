@@ -1,17 +1,23 @@
-// Webhook delivery for notifications (FR-21, NFR-05). See docs/notifications.md.
+import nodemailer from "nodemailer";
+
+// Notification delivery by webhook and email (FR-21, NFR-05). See docs/notifications.md.
 //
-// One plain JSON POST per event, no Slack/Teams app: Slack, Teams and Discord
-// incoming-webhook URLs all accept it. The first attempt goes out straight away
-// (NFR-05: within 10 s). A failed attempt (network error, timeout or any non-2xx
-// reply) is retried after each delay in RETRY_DELAYS_MS, then the delivery is
-// marked failed.
+// Webhook: one plain JSON POST per event, no Slack/Teams app: Slack, Teams and
+// Discord incoming-webhook URLs all accept it. Email: one plain-text email per
+// event over SMTP (SMTP_URL in server/.env).
 //
-// sendWebhook never throws and never makes its caller wait on the endpoint:
-// it returns a promise for the final result, which callers may ignore. A slow
-// or broken webhook only ever holds up its own retries.
+// Both use the same retry rules. The first attempt goes out straight away
+// (NFR-05: within 10 s). A failed attempt (network error, timeout, non-2xx
+// reply or SMTP error) is retried after each delay in RETRY_DELAYS_MS, then the
+// delivery is marked failed.
 //
-// Webhook URLs carry their secret in the path (Slack, Discord, Teams), so they
-// are never logged or put in an error message (NFR-06).
+// sendWebhook and sendEmail never throw and never make their caller wait on the
+// endpoint: they return a promise for the final result, which callers may
+// ignore. A slow or broken endpoint only ever holds up its own retries.
+//
+// Webhook URLs carry their secret in the path (Slack, Discord, Teams) and
+// SMTP_URL carries the mail password, so neither is ever logged or put in an
+// error message (NFR-06).
 
 export const RETRY_DELAYS_MS = [5_000, 30_000, 120_000];
 export const ATTEMPT_TIMEOUT_MS = 10_000;
@@ -23,7 +29,7 @@ const EVENT_LABELS = {
   "schedule.failed": "Schedule failed",
 };
 
-// A one-line summary a person can read in a chat channel.
+// A one-line summary a person can read in a chat channel or an email subject.
 export function formatMessage(event) {
   const label = EVENT_LABELS[event.type] ?? event.type;
   const job = event.job;
@@ -35,11 +41,32 @@ export function formatMessage(event) {
   return name ? `Spoolify: ${label}: ${name}` : `Spoolify: ${label}`;
 }
 
-// The JSON body. Slack and Teams show `text`, Discord shows `content`; both
-// hold the same summary. `event` carries the full details for anything else.
+// The webhook JSON body. Slack and Teams show `text`, Discord shows `content`;
+// both hold the same summary. `event` carries the full details for anything else.
 export function buildPayload(event) {
   const text = formatMessage(event);
   return { text, content: text, event };
+}
+
+// The email: the summary as the subject, and one detail per line in the body.
+export function buildEmail(event) {
+  const lines = [];
+  const add = (label, value) => {
+    if (value !== null && value !== undefined && value !== "") lines.push(`${`${label}:`.padEnd(13)} ${value}`);
+  };
+  if (event.job) {
+    add("Job", `${event.job.name} (${event.job.jobId})`);
+    add("Owner", event.job.owner);
+    add("Status", event.job.status);
+    add("Return code", event.job.returnCode);
+  }
+  add("Chain", event.chain?.name);
+  add("Schedule", event.schedule?.name);
+  add("When", event.occurredAt);
+
+  const heading = formatMessage(event).replace(/^Spoolify: /, "");
+  const text = [heading, "", ...lines, "", "Sent by Spoolify."].join("\n");
+  return { subject: formatMessage(event), text };
 }
 
 // Sends one event to one webhook URL, retrying with backoff.
@@ -52,16 +79,69 @@ export async function sendWebhook(
   { targetId = "webhook", retryDelaysMs = RETRY_DELAYS_MS, attemptTimeoutMs = ATTEMPT_TIMEOUT_MS } = {},
 ) {
   const body = JSON.stringify(buildPayload(event));
+  return withRetries(() => postOnce(url, body, attemptTimeoutMs), {
+    event,
+    targetId,
+    retryDelaysMs,
+    secrets: [url],
+  });
+}
+
+// Sends one event to one email address over SMTP_URL, with the same retries.
+// With no SMTP_URL set it fails at once with a clear error instead of retrying
+// or dropping the email silently. smtpUrl exists so tests can point at a fake
+// mail server.
+export async function sendEmail(
+  to,
+  event,
+  {
+    targetId = "email",
+    retryDelaysMs = RETRY_DELAYS_MS,
+    attemptTimeoutMs = ATTEMPT_TIMEOUT_MS,
+    smtpUrl = process.env.SMTP_URL,
+    from = process.env.SMTP_FROM,
+  } = {},
+) {
+  smtpUrl = smtpUrl?.trim();
+  if (!smtpUrl) {
+    const lastError = "email is not set up: set SMTP_URL in server/.env";
+    console.error(`Notification ${event.type} to ${targetId}: not sent (${lastError})`);
+    return { status: "failed", attempts: 0, lastError };
+  }
+
+  if (!isSmtpUrl(smtpUrl)) {
+    const lastError = "SMTP_URL in server/.env is not an smtp:// or smtps:// URL";
+    console.error(`Notification ${event.type} to ${targetId}: not sent (${lastError})`);
+    return { status: "failed", attempts: 0, lastError };
+  }
+
+  const secrets = [smtpUrl, smtpPassword(smtpUrl)];
+  const transport = nodemailer.createTransport({
+    url: smtpUrl,
+    connectionTimeout: attemptTimeoutMs,
+    greetingTimeout: attemptTimeoutMs,
+    socketTimeout: attemptTimeoutMs,
+  });
+
+  const message = { from: from?.trim() || defaultFrom(smtpUrl), to, ...buildEmail(event) };
+  try {
+    return await withRetries(() => transport.sendMail(message), { event, targetId, retryDelaysMs, secrets });
+  } finally {
+    transport.close();
+  }
+}
+
+async function withRetries(attemptOnce, { event, targetId, retryDelaysMs, secrets }) {
   const maxAttempts = retryDelaysMs.length + 1;
   let lastError = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     if (attempt > 1) await sleep(retryDelaysMs[attempt - 2]);
     try {
-      await postOnce(url, body, attemptTimeoutMs);
+      await attemptOnce();
       return { status: "delivered", attempts: attempt, lastError: null };
     } catch (err) {
-      lastError = scrub(err.message, url);
+      lastError = scrub(err.message, secrets);
       if (attempt < maxAttempts) {
         console.error(`Notification ${event.type} to ${targetId}: attempt ${attempt} failed (${lastError}), retrying`);
       }
@@ -90,8 +170,41 @@ async function postOnce(url, body, timeoutMs) {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }
 
-function scrub(message, url) {
-  return String(message).split(url).join("<webhook URL>");
+function isSmtpUrl(value) {
+  try {
+    const url = new URL(value);
+    return (url.protocol === "smtp:" || url.protocol === "smtps:") && url.hostname !== "";
+  } catch {
+    return false;
+  }
+}
+
+function smtpPassword(smtpUrl) {
+  try {
+    return decodeURIComponent(new URL(smtpUrl).password);
+  } catch {
+    return "";
+  }
+}
+
+// The SMTP login when it is an email address (most providers require that),
+// else a placeholder. SMTP_FROM overrides it.
+function defaultFrom(smtpUrl) {
+  try {
+    const user = decodeURIComponent(new URL(smtpUrl).username);
+    if (user.includes("@")) return `Spoolify <${user}>`;
+  } catch {
+    // Fall through to the placeholder.
+  }
+  return "Spoolify <spoolify@localhost>";
+}
+
+function scrub(message, secrets) {
+  let text = String(message);
+  for (const secret of secrets) {
+    if (secret) text = text.split(secret).join("<secret>");
+  }
+  return text;
 }
 
 function sleep(ms) {
