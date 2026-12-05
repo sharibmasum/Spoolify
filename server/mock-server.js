@@ -2,12 +2,14 @@ import express from "express";
 import cookieParser from "cookie-parser";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mockJobs } from "../web/src/lib/mockJobs.js";
+import { createAiRouter } from "./routes/ai-routes.js";
 import { createChainRouter } from "./routes/chain-routes.js";
 import { DEFAULT_ENVIRONMENT_ID, DEFAULT_ORG_ID, recordStatus, recordSubmitted } from "./lib/db.js";
 import { createEnvironmentScope } from "./lib/environment-scope.js";
 import { EnvironmentError } from "./lib/environments.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
 import { createChainRunner } from "./lib/jobChains.js";
+import { createLlm } from "./lib/llm.js";
 import { newTargetId, targetHint } from "./lib/notification-targets.js";
 import { createNotificationRouter } from "./routes/notification-routes.js";
 import { createOrgRouter } from "./routes/org-routes.js";
@@ -489,6 +491,9 @@ app.delete("/api/jobs/:id", open, findJob, (req, res) => {
   res.status(204).end();
   recordStatus(job, HISTORY_SOURCE);
 });
+
+// The built-in mock LLM, so AI assist works with no .env; a real LLM_API_KEY uses the real provider.
+app.use(createAiRouter(createLlm({ useMock: true })));
 
 app.use((req, res) => {
   res.status(404).json({ error: "Route not found" });

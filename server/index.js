@@ -4,6 +4,7 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import { CancelJobs, GetJobs, SubmitJobs } from "@zowe/zos-jobs-for-zowe-sdk";
 import { currentUser, login, logout, me } from "./lib/auth.js";
+import { createAiRouter } from "./routes/ai-routes.js";
 import { createChainRouter } from "./routes/chain-routes.js";
 import { recordStatus, recordSubmitted, setMemberRole } from "./lib/db.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
@@ -11,6 +12,7 @@ import { createChainRunner } from "./lib/jobChains.js";
 import { createEnvironmentScope } from "./lib/environment-scope.js";
 import { createEnvironmentStore, ensureDefaultEnvironment, startHealthChecks } from "./lib/environments.js";
 import { createEnvironmentStreams, POLL_MS } from "./lib/job-stream.js";
+import { createLlm } from "./lib/llm.js";
 import {
   buildSession, HISTORY_SOURCE, listDatasetMembers, listDatasets, readDatasetMember, readSpoolContent,
   toApiFile, toApiJob, validateDatasetPath,
@@ -313,6 +315,8 @@ app.delete(
 // Organizations and environments (SPOOL-38).
 app.use(createOrgRouter(environments, { currentUser }));
 app.use(createUserRouter({ setRole: setMemberRole, currentUser }));
+// Off until LLM_API_KEY is set in server/.env (docs/ai-assist.md).
+app.use(createAiRouter(createLlm()));
 
 // Notification targets (SPOOL-42).
 app.use(createNotificationRouter(createNotificationTargetStore(), { currentUser }));
