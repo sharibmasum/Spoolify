@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import AiExplain from "./AiExplain.jsx";
 import StatusBadge from "./StatusBadge.jsx";
 import { cancelJob, getJob, getSpoolFile, listSpoolFiles } from "../lib/api.js";
 
@@ -236,6 +237,8 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
             {cancelError}
           </p>
         )}
+
+        {finished && !gone && <AiExplain job={job} />}
 
         {body}
       </div>

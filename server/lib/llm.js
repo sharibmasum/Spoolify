@@ -122,6 +122,7 @@ export function createLlm({ env = process.env, configPath = CONFIG_PATH, useMock
 // The mock provider's answer: clearly fake, and built only from the prompt it
 // was given, so nothing in it can look like real mainframe advice.
 function mockAnswer(prompt) {
-  const firstLine = prompt.split("\n").find((line) => line.trim()) ?? "";
+  // The first line with words in it, skipping <tag> lines that wrap the data.
+  const firstLine = prompt.split("\n").find((line) => line.trim() && !/^\s*<[^>]+>\s*$/.test(line)) ?? "";
   return `Mock AI response (no LLM is configured). It received a ${prompt.length}-character prompt starting: "${firstLine.slice(0, 80)}"`;
 }

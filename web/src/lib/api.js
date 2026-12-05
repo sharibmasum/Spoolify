@@ -130,3 +130,14 @@ export function getChain(id) {
 export function cancelChain(id) {
   return request(`${chainPath(id)}/cancel`, { method: "POST" });
 }
+
+// AI assist (docs/ai-assist.md): { enabled, provider, model }.
+export function getAiStatus() {
+  return request("/api/ai/status");
+}
+
+// "Explain this job" (FR-23): { jobId, summary, suggestedJcl, model, generatedAt }.
+// A 503 means the model gave no usable answer.
+export function explainJob(id) {
+  return request(`${jobPath(id)}/explain`, { method: "POST" });
+}

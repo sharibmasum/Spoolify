@@ -141,6 +141,61 @@
   white-space: pre;
 }
 
+/* "Explain this job" (AiExplain.jsx). Uses the accent tokens so an AI answer
+   never looks like the job's own output. */
+.ai-explain__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.ai-explain__hint,
+.ai-explain__meta {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.ai-explain__message {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.ai-explain__result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-soft);
+}
+
+.ai-explain__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.ai-explain__badge {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent);
+  color: var(--color-surface);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-semibold);
+}
+
+.ai-explain__summary {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
 /* Clickable job rows (when JobList gets onSelectJob) */
 .job-list__row--clickable {
   cursor: pointer;
