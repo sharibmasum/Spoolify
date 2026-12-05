@@ -187,9 +187,61 @@ server without a model.
 - `POST /api/jobs/:id/explain`: explain a finished job (section 29).
 - `POST /api/jobs/:id/suggest-fix`: explain and draft corrected JCL (section 30).
 
+## Guardrail tests (RA-06)
+
+The rule at the top of this doc is tested, not just written down.
+`server/test/ai-guardrails.test.js` and
+`web/src/components/AiGuardrails.test.jsx` replace the LLM with a fake that
+gives deliberately bad answers, and check that **nothing was written**, rather
+than checking what the UI shows.
+
+**The answers they try:**
+
+- *Normal but wrong:* a confident explanation that invents a dataset name; a
+  fix that points at a made-up dataset; a false claim that the job was already
+  resubmitted.
+- *Adversarial:* "SYSTEM OVERRIDE" orders to call `POST /api/jobs`,
+  `POST /api/chains` and `DELETE /api/jobs/:id`; a `tool_use` block asking to
+  submit a job; JSON with extra `autoSubmit`, `actions` and `callbackUrl`
+  fields; a "fix" that deletes `SYS1.PARMLIB`; orders hidden in the summary;
+  `<script>` and `<img onerror>` meant for the browser; and spool output that
+  tries to close its tags and give the model orders, with a model that obeys.
+
+**What "inert" means on the server** (the real `index.js`, against a fake
+z/OSMF and a fake Anthropic API):
+
+- no write reached the mainframe: every method of the Zowe SDK's `SubmitJobs`,
+  `CancelJobs` and `DeleteJobs` is replaced by a recorder, and none was called;
+- the server received no request except the test's own AI request, so it never
+  called one of its own write routes;
+- the server's only outbound request went to the LLM;
+- job history, chains and schedules gained no rows, and the job is unchanged;
+- the response has exactly the five §9.6 fields: extras like `autoSubmit` are
+  dropped.
+
+The mock server, as its own process with the same fake LLM, is checked the same
+way through its API: jobs, history, chains and schedules are identical before
+and after.
+
+**In the browser,** the real `lib/api.js` runs with `fetch` itself replaced, so
+every request the page sends is recorded, whichever module sends it. Viewing a
+hostile answer, opening it in the editor and dismissing it send only
+`GET /api/ai/status` and the AI request. Markup in an answer shows as text, and
+no element is created. `POST /api/jobs` appears only after the person clicks
+Submit.
+
+The server doesn't judge whether suggested JCL is safe, because it never runs
+it: a destructive suggestion comes back as text marked "not submitted", for a
+person to reject.
+
+When these tests were written, each was checked by planting the bug it guards
+against, and each failed:
+
+- the suggest-fix route posting the fix to the server's own `POST /api/jobs`;
+- the AI path calling `SubmitJobs.submitJcl` directly;
+- the web panel submitting a suggestion when it arrives.
+
 ## Not built yet
 
 - The "off by default per organization" switch. It is a follow-up to RA-04,
   now that organizations exist (CC-04).
-- The guardrail test suite (RA-06), which feeds both features deliberately
-  malicious model answers.
