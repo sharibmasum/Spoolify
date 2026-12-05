@@ -1089,3 +1089,27 @@ The mock follows the same rules with its own in-memory environments. Each mock
 environment is a separate simulated mainframe. Its writes need no login, and a
 mock login is a platform admin, so it can use every mock environment.
 
+## AI assist
+
+AI assist sends a job's own text to a hosted LLM (FR-23/24).
+[ai-assist.md](ai-assist.md) covers the configuration, the mock provider and
+how failures are handled. The provider and model are pinned in
+`config/llm.yaml`. It is off on the real server until `LLM_API_KEY` is set. The
+mock server uses a built-in mock LLM, so it works with no setup.
+
+## 28. AI assist status
+
+`GET /api/ai/status`. No login needed.
+
+```json
+{ "enabled": true, "provider": "anthropic", "model": "anthropic/claude-opus-5-5" }
+```
+
+- `enabled`: whether AI actions can be used. `false` on the real server until
+  `LLM_API_KEY` is set.
+- `provider`: `anthropic`, or `mock` on the mock server (unless it has a key).
+- `model`: what answers, as `provider/model-id`, or `mock`. The same value is
+  returned with each AI answer.
+
+Never includes the API key (NFR-06).
+
