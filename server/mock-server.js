@@ -441,7 +441,8 @@ app.use(
       if (!job || job.environmentId !== req.environment.id) {
         throw Object.assign(new Error("Job not found"), { status: 404 });
       }
-      return { job, files: spoolFiles(job) };
+      // Seed jobs weren't submitted here, so they have no JCL to fix.
+      return { job, files: spoolFiles(job), jcl: submittedJcl.get(job.id) ?? null };
     },
   })
 );

@@ -13,7 +13,9 @@ const WAITING_TEXT = {
 // Modal showing a job's return code and spool files. Jobs that haven't
 // finished yet have no files, so the viewer re-checks the job until it
 // reaches OUTPUT, then loads the file list.
-export default function OutputViewer({ job, onJobUpdate, onClose }) {
+// onOpenJcl(jcl, job), optional: opens an AI-suggested fix in the submit
+// form's editor (see AiExplain). Pages without that editor leave it out.
+export default function OutputViewer({ job, onJobUpdate, onClose, onOpenJcl }) {
   const finished = job.status === "OUTPUT";
   const [files, setFiles] = useState(null); // null = not loaded yet
   const [activeFileId, setActiveFileId] = useState(null);
@@ -238,7 +240,7 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
           </p>
         )}
 
-        {finished && !gone && <AiExplain job={job} />}
+        {finished && !gone && <AiExplain job={job} onOpenJcl={onOpenJcl} />}
 
         {body}
       </div>

@@ -141,3 +141,9 @@ export function getAiStatus() {
 export function explainJob(id) {
   return request(`${jobPath(id)}/explain`, { method: "POST" });
 }
+
+// "Suggest a fix" (FR-24): the same shape, with suggestedJcl as complete JCL
+// to review, or null. Never submits anything.
+export function suggestFix(id) {
+  return request(`${jobPath(id)}/suggest-fix`, { method: "POST" });
+}

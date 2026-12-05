@@ -27,7 +27,8 @@ function formatTime(iso) {
 // filtering happens on the server, because history can get long.
 //   onNavigate(page)      – switch pages from the header
 //   onRerun(jcl, entry)   – load a job's original JCL into the submit form
-export default function History({ onNavigate, onRerun }) {
+//   onOpenSuggestion(jcl, job) – load an AI-suggested fix into the submit form (RA-05)
+export default function History({ onNavigate, onRerun, onOpenSuggestion }) {
   const [filters, setFilters] = useState(EMPTY_HISTORY_FILTERS);
   const [rows, setRows] = useState(null); // null = loading
   const [error, setError] = useState(null);
@@ -239,6 +240,7 @@ export default function History({ onNavigate, onRerun }) {
           job={selected}
           onJobUpdate={updateRow}
           onClose={() => setSelectedHistoryId(null)}
+          onOpenJcl={onOpenSuggestion}
         />
       )}
     </PageShell>

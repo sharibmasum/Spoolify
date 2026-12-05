@@ -90,6 +90,19 @@ function Dashboard({ user, onLogout, loggingOut, sessionError }) {
     window.scrollTo(0, 0);
   }
 
+  // "Suggest a fix" (RA-05): loads the AI's JCL into the submit form, like a
+  // re-run, and closes the viewer. Only the person's own Submit click runs it.
+  function handleOpenSuggestion(jcl, job) {
+    setRerun((prev) => ({
+      jcl,
+      note: `Loaded an AI-suggested fix for ${job.name} (${job.jobId}). It is AI-generated: review every line, then Submit only if it's right.`,
+      n: (prev?.n ?? 0) + 1,
+    }));
+    setSelectedJobId(null);
+    setPage("Jobs");
+    window.scrollTo(0, 0);
+  }
+
   function upsertJob(updated) {
     setJobs((prev) => {
       const list = prev ?? [];
@@ -158,6 +171,7 @@ function Dashboard({ user, onLogout, loggingOut, sessionError }) {
               job={selectedJob}
               onJobUpdate={upsertJob}
               onClose={() => setSelectedJobId(null)}
+              onOpenJcl={handleOpenSuggestion}
             />
           )}
         </PageShell>
@@ -167,6 +181,7 @@ function Dashboard({ user, onLogout, loggingOut, sessionError }) {
         <History
           onNavigate={navigate}
           onRerun={handleRerun}
+          onOpenSuggestion={handleOpenSuggestion}
           user={user}
           onLogout={onLogout}
           loggingOut={loggingOut}
