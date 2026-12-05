@@ -1218,6 +1218,39 @@ Errors:
   or the model failed, timed out, declined or gave an empty or cut-off answer.
   Show that message rather than a blank (NFR-04).
 
+## 30. Suggest a fix for a job
+
+`POST /api/jobs/:id/suggest-fix` (FR-24). No body. Same access as section 29:
+the `operator` role on the real server, no login on the mock.
+
+Like section 29, plus the JCL the job was submitted with (from job history), so
+the model can draft corrected JCL ([ai-assist.md](ai-assist.md)). Nothing is
+stored, applied or submitted: the client shows the suggestion, and a person
+decides whether to submit it with `POST /api/jobs`.
+
+Response: `200 OK`, the same shape as section 29:
+
+```json
+{
+  "jobId": "PAYROLL-JOB00042",
+  "summary": "IEF212I shows PAY.INPUT wasn't found by STEP1...",
+  "suggestedJcl": "//PAYROLL JOB (ACCT)\n//STEP1 EXEC PGM=PAYCALC\n...",
+  "model": "anthropic/claude-opus-5-5",
+  "generatedAt": "2026-12-05T15:00:00.000Z"
+}
+```
+
+- `suggestedJcl`: the complete corrected JCL, ending in a newline, or `null`
+  when the model can't ground a fix in the job's output (`summary` then says
+  why). JCL with no JOB statement, or identical to the submitted JCL, is
+  returned as `null`.
+- The UI must show the answer as AI-generated and never submit it without the
+  user's own click.
+
+Errors: as in section 29, plus `409` when Spoolify doesn't have the JCL the job
+was submitted with (a job submitted by another tool, or a mock seed job).
+
+
 ## Notification targets
 
 Since SPOOL-42 (FR-21, PRD §9.4), a notification target says where an event's

@@ -14,13 +14,15 @@ const WAITING_TEXT = {
 // Modal showing a job's return code and spool files. Jobs that haven't
 // finished yet have no files, so the viewer re-checks the job until it
 // reaches OUTPUT, then loads the file list.
-export default function OutputViewer({ job, member, onJobUpdate, onClose }) {
+// onOpenJcl(jcl, job), optional: opens an AI-suggested fix in the submit
+// form's editor (see AiExplain). Pages without that editor leave it out.
+export default function OutputViewer({ job, member, onJobUpdate, onClose, onOpenJcl }) {
   return member
     ? <MemberOutput member={member} onClose={onClose} />
-    : <JobOutput job={job} onJobUpdate={onJobUpdate} onClose={onClose} />;
+    : <JobOutput job={job} onJobUpdate={onJobUpdate} onClose={onClose} onOpenJcl={onOpenJcl} />;
 }
 
-function JobOutput({ job, onJobUpdate, onClose }) {
+function JobOutput({ job, onJobUpdate, onClose, onOpenJcl }) {
   const canOperate = useCanOperate();
   const environmentId = useEnvironmentId();
   const finished = job.status === "OUTPUT";
@@ -211,7 +213,7 @@ function JobOutput({ job, onJobUpdate, onClose }) {
         </p>
       )}
 
-      {finished && !gone && <AiExplain job={job} />}
+      {finished && !gone && <AiExplain job={job} onOpenJcl={onOpenJcl} />}
 
       {body}
     </OutputDialog>
