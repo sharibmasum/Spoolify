@@ -6,7 +6,7 @@ import { CancelJobs, GetJobs, SubmitJobs } from "@zowe/zos-jobs-for-zowe-sdk";
 import { currentUser, login, logout, me } from "./lib/auth.js";
 import { createAiRouter } from "./routes/ai-routes.js";
 import { createChainRouter } from "./routes/chain-routes.js";
-import { recordStatus, recordSubmitted, setMemberRole } from "./lib/db.js";
+import { getSubmittedJcl, recordStatus, recordSubmitted, setMemberRole } from "./lib/db.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
 import { createChainRunner } from "./lib/jobChains.js";
 import { createEnvironmentScope } from "./lib/environment-scope.js";
@@ -283,17 +283,19 @@ app.delete(
 app.use(createOrgRouter(environments, { currentUser }));
 app.use(createUserRouter({ setRole: setMemberRole, currentUser }));
 // AI assist: off until LLM_API_KEY is set in server/.env (docs/ai-assist.md).
-// Explaining a job needs an operator, like the other job actions.
+// Explaining a job or suggesting a fix needs an operator, like the other job actions.
 app.use(
   createAiRouter(createLlm(), {
     write,
-    // Only the spool files the explanation uses are read (lib/explain.js).
+    // Only the spool files the AI uses are read (lib/explain.js). The JCL is the
+    // one recorded when Spoolify submitted the job.
     async loadJob(req) {
       const environmentId = req.environment.id;
       const session = buildSession(environmentId);
       const found = await findJob(session, req.params.id).catch(asHttpError);
       const job = toApiJob(found, environmentId);
-      if (job.status !== "OUTPUT") return { job, files: [] };
+      const jcl = getSubmittedJcl(job.id, HISTORY_SOURCE, environmentId);
+      if (job.status !== "OUTPUT") return { job, files: [], jcl };
 
       const spool = await GetJobs.getSpoolFiles(session, found.jobname, found.jobid).catch(asHttpError);
       const wanted = spool.filter((file) => EXPLAIN_DD_NAMES.includes(file.ddname));
@@ -303,7 +305,7 @@ app.use(
           content: await GetJobs.getSpoolContent(session, file).catch(asHttpError),
         }))
       );
-      return { job, files };
+      return { job, files, jcl };
     },
   })
 );
