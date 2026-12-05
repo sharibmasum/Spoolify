@@ -1,5 +1,6 @@
 import { useCanOperate, useEnvironmentId } from "../lib/environment.js";
 import { useEffect, useState } from "react";
+import AiExplain from "./AiExplain.jsx";
 import StatusBadge from "./StatusBadge.jsx";
 import { cancelJob, getDatasetMember, getJob, getSpoolFile, listSpoolFiles } from "../lib/api.js";
 
@@ -209,6 +210,8 @@ function JobOutput({ job, onJobUpdate, onClose }) {
           {cancelError}
         </p>
       )}
+
+      {finished && !gone && <AiExplain job={job} />}
 
       {body}
     </OutputDialog>
