@@ -12,6 +12,7 @@ import { createChainRunner } from "./lib/jobChains.js";
 import { createEnvironmentScope } from "./lib/environment-scope.js";
 import { createEnvironmentStore, ensureDefaultEnvironment, startHealthChecks } from "./lib/environments.js";
 import { createEnvironmentStreams, POLL_MS } from "./lib/job-stream.js";
+import { EXPLAIN_DD_NAMES } from "./lib/explain.js";
 import { createLlm } from "./lib/llm.js";
 import { buildSession, HISTORY_SOURCE, toApiFile, toApiJob } from "./lib/mainframe.js";
 import { createOrgRouter } from "./routes/org-routes.js";
@@ -281,8 +282,31 @@ app.delete(
 // Organizations and environments (SPOOL-38).
 app.use(createOrgRouter(environments, { currentUser }));
 app.use(createUserRouter({ setRole: setMemberRole, currentUser }));
-// Off until LLM_API_KEY is set in server/.env (docs/ai-assist.md).
-app.use(createAiRouter(createLlm()));
+// AI assist: off until LLM_API_KEY is set in server/.env (docs/ai-assist.md).
+// Explaining a job needs an operator, like the other job actions.
+app.use(
+  createAiRouter(createLlm(), {
+    write,
+    // Only the spool files the explanation uses are read (lib/explain.js).
+    async loadJob(req) {
+      const environmentId = req.environment.id;
+      const session = buildSession(environmentId);
+      const found = await findJob(session, req.params.id).catch(asHttpError);
+      const job = toApiJob(found, environmentId);
+      if (job.status !== "OUTPUT") return { job, files: [] };
+
+      const spool = await GetJobs.getSpoolFiles(session, found.jobname, found.jobid).catch(asHttpError);
+      const wanted = spool.filter((file) => EXPLAIN_DD_NAMES.includes(file.ddname));
+      const files = await Promise.all(
+        wanted.map(async (file) => ({
+          ddName: file.ddname,
+          content: await GetJobs.getSpoolContent(session, file).catch(asHttpError),
+        }))
+      );
+      return { job, files };
+    },
+  })
+);
 
 app.get("/api/stream", read, handleStream);
 

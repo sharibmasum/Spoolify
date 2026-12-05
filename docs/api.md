@@ -1113,3 +1113,40 @@ mock server uses a built-in mock LLM, so it works with no setup.
 
 Never includes the API key (NFR-06).
 
+## 29. Explain a job
+
+`POST /api/jobs/:id/explain` (FR-23). No body. Needs the `operator` role in the
+job's environment's organization, like submitting a job. On the mock, no login
+is needed.
+
+Sends the finished job's return code and its `JESMSGLG`, `JESJCL` and
+`JESYSMSG` spool files to the configured LLM, with a fixed prompt that only
+allows answers grounded in that text ([ai-assist.md](ai-assist.md)). Nothing is
+stored, and the job is not changed.
+
+Response: `200 OK` (PRD §9.6):
+
+```json
+{
+  "jobId": "PAYROLL-JOB00042",
+  "summary": "STEP1 ended with ABEND S0C7 (a data exception)...",
+  "suggestedJcl": null,
+  "model": "anthropic/claude-opus-5-5",
+  "generatedAt": "2026-12-04T15:00:00.000Z"
+}
+```
+
+- `summary`: the explanation, in plain text. The UI must show it as
+  AI-generated.
+- `suggestedJcl`: always `null` here. "Suggest a fix" (RA-05) fills it.
+- `model`: as in section 28.
+
+Errors:
+
+- `401`, `403`: not logged in, or not an operator.
+- `404`: the job doesn't exist in this environment.
+- `409`: the job hasn't finished yet.
+- `503` with `{ "error": "No AI suggestion available." }`: AI assist is off,
+  or the model failed, timed out, declined or gave an empty or cut-off answer.
+  Show that message rather than a blank (NFR-04).
+

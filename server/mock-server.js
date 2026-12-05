@@ -433,7 +433,18 @@ app.delete("/api/jobs/:id", open, findJob, (req, res) => {
 });
 
 // The built-in mock LLM, so AI assist works with no .env; a real LLM_API_KEY uses the real provider.
-app.use(createAiRouter(createLlm({ useMock: true })));
+app.use(
+  createAiRouter(createLlm({ useMock: true }), {
+    write: open,
+    async loadJob(req) {
+      const job = jobs.get(req.params.id);
+      if (!job || job.environmentId !== req.environment.id) {
+        throw Object.assign(new Error("Job not found"), { status: 404 });
+      }
+      return { job, files: spoolFiles(job) };
+    },
+  })
+);
 
 app.use((req, res) => {
   res.status(404).json({ error: "Route not found" });

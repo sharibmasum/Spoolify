@@ -4,12 +4,14 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("../lib/api.js", () => ({
   cancelJob: vi.fn(),
+  explainJob: vi.fn(),
+  getAiStatus: vi.fn(),
   getJob: vi.fn(),
   getSpoolFile: vi.fn(),
   listSpoolFiles: vi.fn(),
 }));
 
-import { getSpoolFile, listSpoolFiles } from "../lib/api.js";
+import { getAiStatus, getSpoolFile, listSpoolFiles } from "../lib/api.js";
 import OutputViewer from "./OutputViewer.jsx";
 
 const file = { id: "1", ddName: "JESMSGLG", stepName: "JES2", procStep: null };
@@ -24,7 +26,11 @@ const baseJob = {
 
 describe("OutputViewer", () => {
   afterEach(() => cleanup());
-  beforeEach(() => vi.resetAllMocks());
+  beforeEach(() => {
+    vi.resetAllMocks();
+    // AI assist is covered in AiExplain.test.jsx.
+    getAiStatus.mockResolvedValue({ enabled: false });
+  });
 
   it.each([
     ["normal spool output", baseJob, "$HASP395 HELLO ENDED - CC 0000"],
