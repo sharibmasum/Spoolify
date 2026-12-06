@@ -1041,6 +1041,55 @@ Errors: `400` (missing, unknown or extra field), `401`, `403`, `404` (the user
 isn't a member of the caller's organization), `409` (the change would leave
 the organization with no admin), `415`.
 
+## Dataset browser
+
+Both routes require an operator or admin in the selected environment's
+organization. The server uses that environment's stored mainframe account
+for the catalog query and for member access. Pass `environmentId` in the
+query string when selecting an environment explicitly or when the organization
+has more than one environment.
+
+### 28. List datasets
+
+`GET /api/datasets?environmentId=env_default`
+
+Returns `200 OK` with the z/OSMF catalog results for that account, or
+`[]` if there are no results. The `type` field is the data set
+organization reported by z/OSMF (for example, `PO` for partitioned or
+`PS` for sequential), or `null` when unavailable. The mainframe
+checks access to the member separately when it is read.
+
+```json
+[
+  { "name": "DEMO.JCL", "type": "PO" }
+]
+```
+
+### 29. Read a PDS member
+
+`GET /api/datasets/DEMO.JCL/members/HELLO?environmentId=env_default`
+
+Returns `200 OK` with the member's newline-separated text in `content`.
+Dataset and member names are case-insensitive. URL-encode special
+characters in path parameters, such as `#` as `%23`.
+
+```json
+{
+  "name": "DEMO.JCL",
+  "member": "HELLO",
+  "content": "//HELLO JOB (ACCT),'DEMO'\n//STEP1 EXEC PGM=IEFBR14\n"
+}
+```
+
+Both routes use the environment routing errors below. Invalid names return
+`400`. When z/OSMF reports a missing member with `404`, the API returns
+`404` with `Dataset member not found`. Mainframe access denials return
+`403`, and connection failures return `502`.
+
+In mock mode, sign in with a valid username and any nonempty password.
+`env_default` contains the example dataset and member. Other mock
+environments start with empty catalogs.
+
 ## Environment routing
 
 Since SPOOL-40 (FR-20, PRD §9.5), every job, schedule, chain and history route,
