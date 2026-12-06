@@ -485,6 +485,8 @@ test("mock datasets require login and are scoped to the selected environment", a
   const headers = { cookie: login.headers.get("set-cookie").split(";")[0] };
   expect(await getJson(`${mockUrl}${path}?environmentId=env_default`, { headers }))
     .toEqual([{ name: "DEMO.JCL", type: "PO" }]);
+  const members = `${mockUrl}${path}/DEMO.JCL/members`;
+  expect(await getJson(`${members}?environmentId=env_default`, { headers })).toEqual([{ name: "HELLO" }]);
 
   const member = `${mockUrl}${path}/DEMO.JCL/members/HELLO`;
   expect(await getJson(`${member}?environmentId=env_default`, { headers }))
@@ -496,5 +498,6 @@ test("mock datasets require login and are scoped to the selected environment", a
     body: JSON.stringify({ name: "Dataset Test", zosmfBaseUrl: "https://dataset.invalid", username: "Z1", password: "mock" }),
   });
   expect(await getJson(`${mockUrl}${path}?environmentId=${environment.id}`, { headers })).toEqual([]);
+  expect((await fetch(`${members}?environmentId=${environment.id}`, { headers })).status).toBe(404);
   expect((await fetch(`${member}?environmentId=${environment.id}`, { headers })).status).toBe(404);
 });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import StatusBadge from "./StatusBadge.jsx";
-import { cancelJob, getJob, getSpoolFile, listSpoolFiles } from "../lib/api.js";
+import { cancelJob, getDatasetMember, getJob, getSpoolFile, listSpoolFiles } from "../lib/api.js";
 
 const REFRESH_INTERVAL_MS = 3000;
 
@@ -12,7 +12,13 @@ const WAITING_TEXT = {
 // Modal showing a job's return code and spool files. Jobs that haven't
 // finished yet have no files, so the viewer re-checks the job until it
 // reaches OUTPUT, then loads the file list.
-export default function OutputViewer({ job, onJobUpdate, onClose }) {
+export default function OutputViewer({ job, member, onJobUpdate, onClose }) {
+  return member
+    ? <MemberOutput member={member} onClose={onClose} />
+    : <JobOutput job={job} onJobUpdate={onJobUpdate} onClose={onClose} />;
+}
+
+function JobOutput({ job, onJobUpdate, onClose }) {
   const finished = job.status === "OUTPUT";
   const [files, setFiles] = useState(null); // null = not loaded yet
   const [activeFileId, setActiveFileId] = useState(null);
@@ -43,14 +49,6 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
       setCanceling(false);
     }
   }
-
-  useEffect(() => {
-    function handleKey(e) {
-      if (e.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [onClose]);
 
   // Until the job finishes, refresh it so the viewer (and the list) see
   // it reach OUTPUT.
@@ -164,12 +162,102 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
             </button>
           ))}
         </div>
-        <pre className="output-viewer__content" role="tabpanel">
-          {content ?? "Loading…"}
-        </pre>
+        <OutputText content={content} role="tabpanel" />
       </div>
     );
   }
+
+  const cancelButton = !finished && !gone && (
+    <button
+      type="button"
+      className="button button--secondary"
+      onClick={handleCancel}
+      disabled={canceling}
+      style={{ marginRight: "8px" }}
+    >
+      {canceling ? "Canceling…" : "Cancel job"}
+    </button>
+  );
+
+  return (
+    <OutputDialog
+      title={job.name}
+      description={`${job.jobId} · ${job.owner}`}
+      actions={cancelButton}
+      onClose={onClose}
+    >
+      <dl className="output-viewer__summary">
+        <div>
+          <dt>Status</dt>
+          <dd>
+            <StatusBadge job={job} />
+          </dd>
+        </div>
+        <div>
+          <dt>Return code</dt>
+          <dd className="output-viewer__return-code">
+            {job.returnCode ?? "Not finished yet"}
+          </dd>
+        </div>
+      </dl>
+
+      {cancelError && (
+        <p className="output-viewer__notice output-viewer__notice--error" role="alert">
+          {cancelError}
+        </p>
+      )}
+
+      {body}
+    </OutputDialog>
+  );
+}
+
+function MemberOutput({ member: { environmentId, dataset, name }, onClose }) {
+  const [content, setContent] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    getDatasetMember(environmentId, dataset, name)
+      .then((result) => {
+        if (active) setContent(result.content);
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [environmentId, dataset, name]);
+
+  return (
+    <OutputDialog title={name} description={dataset} onClose={onClose}>
+      {error ? (
+        <p className="output-viewer__notice output-viewer__notice--error" role="alert">
+          Couldn't load member: {error}
+        </p>
+      ) : (
+        <div className="output-viewer__files">
+          <OutputText content={content} />
+        </div>
+      )}
+    </OutputDialog>
+  );
+}
+
+function OutputText({ content, role }) {
+  return <pre className="output-viewer__content" role={role}>{content ?? "Loading…"}</pre>;
+}
+
+function OutputDialog({ title, description, actions, onClose, children }) {
+  useEffect(() => {
+    function handleKey(e) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [onClose]);
 
   return (
     <div
@@ -186,25 +274,11 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
       >
         <div className="output-viewer__header">
           <div>
-            <h2 id="output-viewer-title" className="output-viewer__title">
-              {job.name}
-            </h2>
-            <p className="output-viewer__meta">
-              {job.jobId} · {job.owner}
-            </p>
+            <h2 id="output-viewer-title" className="output-viewer__title">{title}</h2>
+            <p className="output-viewer__meta">{description}</p>
           </div>
           <div>
-            {!finished && !gone && (
-              <button
-                type="button"
-                className="button button--secondary"
-                onClick={handleCancel}
-                disabled={canceling}
-                style={{ marginRight: "8px" }}
-              >
-                {canceling ? "Canceling…" : "Cancel job"}
-              </button>
-            )}
+            {actions}
             <button
               type="button"
               className="button button--secondary"
@@ -215,29 +289,7 @@ export default function OutputViewer({ job, onJobUpdate, onClose }) {
             </button>
           </div>
         </div>
-
-        <dl className="output-viewer__summary">
-          <div>
-            <dt>Status</dt>
-            <dd>
-              <StatusBadge job={job} />
-            </dd>
-          </div>
-          <div>
-            <dt>Return code</dt>
-            <dd className="output-viewer__return-code">
-              {job.returnCode ?? "Not finished yet"}
-            </dd>
-          </div>
-        </dl>
-
-        {cancelError && (
-          <p className="output-viewer__notice output-viewer__notice--error" role="alert">
-            {cancelError}
-          </p>
-        )}
-
-        {body}
+        {children}
       </div>
     </div>
   );

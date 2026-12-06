@@ -1043,7 +1043,7 @@ the organization with no admin), `415`.
 
 ## Dataset browser
 
-Both routes require an operator or admin in the selected environment's
+Dataset routes require an operator or admin in the selected environment's
 organization. The server uses that environment's stored mainframe account
 for the catalog query and for member access. Pass `environmentId` in the
 query string when selecting an environment explicitly or when the organization
@@ -1081,9 +1081,22 @@ characters in path parameters, such as `#` as `%23`.
 }
 ```
 
-Both routes use the environment routing errors below. Invalid names return
+### 30. List PDS members
+
+`GET /api/datasets/DEMO.JCL/members?environmentId=env_default`
+
+Returns `200 OK` with a list of member names, or `[]` for an empty PDS.
+
+```json
+[
+  { "name": "HELLO" }
+]
+```
+
+Dataset routes use the environment routing errors below. Invalid names return
 `400`. When z/OSMF reports a missing member with `404`, the API returns
-`404` with `Dataset member not found`. Mainframe access denials return
+`404` with `Dataset member not found`. A missing dataset reported with
+`404` during member listing returns `Dataset not found`. Mainframe access denials return
 `403`, and connection failures return `502`.
 
 In mock mode, sign in with a valid username and any nonempty password.
