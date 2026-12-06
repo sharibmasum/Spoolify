@@ -11,7 +11,10 @@ import { createChainRunner } from "./lib/jobChains.js";
 import { createEnvironmentScope } from "./lib/environment-scope.js";
 import { createEnvironmentStore, ensureDefaultEnvironment, startHealthChecks } from "./lib/environments.js";
 import { createEnvironmentStreams, POLL_MS } from "./lib/job-stream.js";
-import { buildSession, HISTORY_SOURCE, toApiFile, toApiJob } from "./lib/mainframe.js";
+import {
+  buildSession, HISTORY_SOURCE, listDatasets, readDatasetMember, readSpoolContent, toApiFile, toApiJob,
+  validateDatasetMember,
+} from "./lib/mainframe.js";
 import { createOrgRouter } from "./routes/org-routes.js";
 import { createScheduleRouter } from "./routes/schedule-routes.js";
 import { createUserRouter } from "./routes/user-routes.js";
@@ -96,7 +99,7 @@ function parseZosmfError(err) {
   }
 }
 
-function toHttpError(err) {
+function toHttpError(err, resource = "Job") {
   if (err instanceof HttpError) return err;
 
   const zosmfStatus = Number(err.errorCode);
@@ -106,9 +109,10 @@ function toHttpError(err) {
     return new HttpError(401, "Mainframe authentication failed: check this environment's mainframe user and password.");
   }
   // z/OSMF reports an unknown job as HTTP 400, category 6, reason 10.
-  if (zosmfStatus === 404 || (zosmf?.category === 6 && zosmf?.reason === 10)) {
-    return jobNotFound();
+  if (zosmfStatus === 404 || (resource === "Job" && zosmf?.category === 6 && zosmf?.reason === 10)) {
+    return new HttpError(404, `${resource} not found`);
   }
+  if (resource !== "Job" && zosmfStatus === 403) return new HttpError(403, "Mainframe access denied");
   if (zosmfStatus === 400) {
     return new HttpError(400, zosmf?.message || "The mainframe rejected the request.");
   }
@@ -121,18 +125,18 @@ function toHttpError(err) {
   return new HttpError(502, "Could not reach the mainframe.");
 }
 
-function sendError(res, err) {
-  const httpError = toHttpError(err);
+function sendError(res, err, resource) {
+  const httpError = toHttpError(err, resource);
   if (httpError.status >= 500) console.error(err.message);
   res.status(httpError.status).json({ error: httpError.message });
 }
 
 // Express 4 does not catch rejected async handlers, so every Zowe call runs through this.
-const route = (handler) => async (req, res) => {
+const route = (handler, resource) => async (req, res) => {
   try {
     await handler(req, res);
   } catch (err) {
-    sendError(res, err);
+    sendError(res, err, resource);
   }
 };
 
@@ -258,9 +262,28 @@ app.get(
     const file = files.find(({ id }) => String(id) === req.params.fileId);
     if (!file) throw new HttpError(404, "Spool file not found");
 
-    const content = await GetJobs.getSpoolContent(session, file);
+    const content = await readSpoolContent(session, file);
     res.json({ ...toApiFile(file), content });
   })
+);
+
+app.get(
+  "/api/datasets",
+  write,
+  route(async (req, res) => {
+    res.json(await listDatasets(buildSession(req.environment.id)));
+  }, "Dataset listing")
+);
+
+app.get(
+  "/api/datasets/:name/members/:member",
+  write,
+  validateDatasetMember,
+  route(async (req, res) => {
+    const { name, member } = req.params;
+    const content = await readDatasetMember(buildSession(req.environment.id), name, member);
+    res.json({ name, member, content });
+  }, "Dataset member")
 );
 
 app.delete(

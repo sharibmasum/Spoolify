@@ -472,3 +472,29 @@ describe("contract parity: environment routing (SPOOL-40)", () => {
     expect((await fetch(`${mockUrl}/api/jobs?environmentId=${env.id}`)).status).toBe(404);
   });
 });
+
+test("mock datasets require login and are scoped to the selected environment", async () => {
+  const path = "/api/datasets";
+  expect((await fetch(`${mockUrl}${path}`)).status).toBe(401);
+  const login = await fetch(`${mockUrl}/api/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: "DATAUSER", password: "mock" }),
+  });
+  expect(login.status).toBe(200);
+  const headers = { cookie: login.headers.get("set-cookie").split(";")[0] };
+  expect(await getJson(`${mockUrl}${path}?environmentId=env_default`, { headers }))
+    .toEqual([{ name: "DEMO.JCL", type: "PO" }]);
+
+  const member = `${mockUrl}${path}/DEMO.JCL/members/HELLO`;
+  expect(await getJson(`${member}?environmentId=env_default`, { headers }))
+    .toMatchObject({ name: "DEMO.JCL", member: "HELLO", content: expect.stringContaining("IEFBR14") });
+
+  const environment = await getJson(`${mockUrl}/api/orgs/org_default/environments`, {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ name: "Dataset Test", zosmfBaseUrl: "https://dataset.invalid", username: "Z1", password: "mock" }),
+  });
+  expect(await getJson(`${mockUrl}${path}?environmentId=${environment.id}`, { headers })).toEqual([]);
+  expect((await fetch(`${member}?environmentId=${environment.id}`, { headers })).status).toBe(404);
+});

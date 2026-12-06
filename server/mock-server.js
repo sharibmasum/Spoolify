@@ -13,6 +13,7 @@ import { createScheduleRouter } from "./routes/schedule-routes.js";
 import { createUserRouter } from "./routes/user-routes.js";
 import { createScheduler } from "./lib/scheduler.js";
 import { SESSION_COOKIE, normalizeUsername } from "./lib/auth.js";
+import { validateDatasetMember } from "./lib/mainframe.js";
 
 const HISTORY_SOURCE = "mock";
 
@@ -130,8 +131,16 @@ app.use(createOrgRouter(mockEnvironmentStore, { currentUser: mockUser }));
 // schedule, chain and history route sees only one environment, chosen the same
 // way (lib/environment-scope.js). Each mock environment is its own simulated
 // mainframe. Writes still need no login and no role, as before roles.
-const open = createEnvironmentScope({ store: mockEnvironmentStore, currentUser: mockUser })();
+const scope = createEnvironmentScope({ store: mockEnvironmentStore, currentUser: mockUser });
+const open = scope();
+const operator = scope("operator");
 app.use(createHistoryRouter(HISTORY_SOURCE, { read: open, write: open }));
+
+const datasets = new Map([
+  [DEFAULT_ENVIRONMENT_ID, [
+    { name: "DEMO.JCL", type: "PO", members: new Map([["HELLO", "//HELLO JOB (ACCT),'DEMO'\n//STEP1 EXEC PGM=IEFBR14\n"]]) },
+  ]],
+]);
 
 // Copy seed data so this server can change it independently. The seed jobs are
 // in the default environment.
@@ -411,6 +420,18 @@ app.get("/api/jobs/:id/files/:fileId", open, findJob, (req, res) => {
   }
 
   res.json(file);
+});
+
+app.get("/api/datasets", operator, (req, res) => {
+  res.json((datasets.get(req.environment.id) ?? []).map(({ name, type }) => ({ name, type })));
+});
+
+app.get("/api/datasets/:name/members/:member", operator, validateDatasetMember, (req, res) => {
+  const { name, member } = req.params;
+  const dataset = datasets.get(req.environment.id)?.find((entry) => entry.name === name);
+  const content = dataset?.members.get(member);
+  if (content === undefined) return res.status(404).json({ error: "Dataset member not found" });
+  res.json({ name, member, content });
 });
 
 app.delete("/api/jobs/:id", open, findJob, (req, res) => {

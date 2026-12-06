@@ -1,4 +1,6 @@
-import { Session, SessConstants } from "@zowe/imperative";
+import { ZosmfHeaders, ZosmfRestClient } from "@zowe/core-for-zowe-sdk";
+import { EncodeUri, Headers, Session, SessConstants } from "@zowe/imperative";
+import { JobsConstants } from "@zowe/zos-jobs-for-zowe-sdk";
 import { DEFAULT_ENVIRONMENT_ID, getEnvironment } from "./db.js";
 import { decryptCredentials } from "./environments.js";
 
@@ -65,4 +67,47 @@ export function toApiFile(file) {
     stepName: file.stepname,
     procStep: file.procstep ?? null,
   };
+}
+
+const DATASETS = "/zosmf/restfiles/ds";
+const DATASET_NAME = /^[A-Z@#$][A-Z0-9@#$-]{0,7}(\.[A-Z@#$][A-Z0-9@#$-]{0,7})*$/i;
+const MEMBER_NAME = /^[A-Z@#$][A-Z0-9@#$]{0,7}$/i;
+
+export function validateDatasetMember(req, res, next) {
+  const { name, member } = req.params;
+  if (name.length > 44 || !DATASET_NAME.test(name) || !MEMBER_NAME.test(member)) {
+    return res.status(400).json({ error: "Invalid dataset or member name" });
+  }
+  req.params.name = name.toUpperCase();
+  req.params.member = member.toUpperCase();
+  next();
+}
+
+export async function listDatasets(session) {
+  const { items } = await ZosmfRestClient.getExpectJSON(session, `${DATASETS}?dslevel=**`, [
+    ZosmfHeaders.ACCEPT_ENCODING,
+    ZosmfHeaders.X_IBM_ATTRIBUTES_BASE,
+    ZosmfHeaders.X_IBM_MAX_ITEMS,
+  ]);
+  return items.map(({ dsname, dsorg }) => ({ name: dsname, type: dsorg ?? null }));
+}
+
+// z/OSMF returns both JES spool records and dataset member records as text.
+function readMainframeText(session, path, headers = []) {
+  return ZosmfRestClient.getExpectString(session, EncodeUri.encUriPathForZos(session, path), [
+    Headers.TEXT_PLAIN_UTF8,
+    ...headers,
+  ]);
+}
+
+export function readSpoolContent(session, file) {
+  const { RESOURCE, RESOURCE_SPOOL_FILES, RESOURCE_SPOOL_CONTENT } = JobsConstants;
+  return readMainframeText(
+    session,
+    `${RESOURCE}/${file.jobname}/${file.jobid}${RESOURCE_SPOOL_FILES}/${file.id}${RESOURCE_SPOOL_CONTENT}`,
+  );
+}
+
+export function readDatasetMember(session, name, member) {
+  return readMainframeText(session, `${DATASETS}/${name}(${member})`, [{ "X-IBM-Data-Type": "text" }]);
 }
