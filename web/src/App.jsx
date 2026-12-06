@@ -9,10 +9,11 @@ import FilterBar, { EMPTY_FILTERS, matchesFilters } from "./components/FilterBar
 import History from "./pages/History.jsx";
 import Chains from "./pages/Chains.jsx";
 import Scheduler from "./pages/Scheduler.jsx";
+import Datasets from "./pages/Datasets.jsx";
 import { useJobStream } from "./lib/useJobStream.js";
 
 // Header items that have a page. Others (Queues, Logs) do nothing yet.
-const PAGES = ["Jobs", "History", "Chains", "Schedules"];
+const PAGES = ["Jobs", "History", "Chains", "Schedules", "Datasets"];
 
 export default function App() {
   const [user, setUser] = useState(undefined);
@@ -179,6 +180,10 @@ function Dashboard({ user, onLogout, loggingOut, sessionError }) {
 
       {page === "Schedules" && (
         <Scheduler onNavigate={navigate} user={user} onLogout={onLogout} loggingOut={loggingOut} />
+      )}
+
+      {page === "Datasets" && (
+        <Datasets onNavigate={navigate} user={user} onLogout={onLogout} loggingOut={loggingOut} />
       )}
     </>
   );

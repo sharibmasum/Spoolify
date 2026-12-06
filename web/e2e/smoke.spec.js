@@ -98,3 +98,27 @@ test("a cron schedule is created and appears in the schedule list", async ({ pag
   await expect(page.getByRole("button", { name: `Show details for ${name}` })).toBeVisible();
   await expect(page.getByText(cron, { exact: true })).toBeVisible();
 });
+
+test("browse a PDS member in the shared read-only output viewer", async ({ page }) => {
+  await page.goto("/");
+  await login(page);
+  const registered = await page.request.post("/api/orgs/org_default/environments", {
+    data: { name: "Empty catalog", zosmfBaseUrl: "https://empty.invalid", username: "Z1", password: "mock" },
+  });
+  expect(registered.status()).toBe(201);
+  const environment = await registered.json();
+
+  await page.getByRole("link", { name: "Datasets", exact: true }).click();
+  await page.getByRole("button", { name: "DEMO.JCL", exact: true }).click();
+  await page.getByRole("button", { name: "HELLO", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "HELLO" });
+  await expect(dialog.locator(".output-viewer__content")).toContainText("IEFBR14");
+  await expect(dialog.getByRole("button")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "HELLO", exact: true })).toBeVisible();
+
+  await page.getByLabel("Environment").selectOption(environment.id);
+  await expect(page.getByText("No datasets available.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "HELLO", exact: true })).toHaveCount(0);
+});

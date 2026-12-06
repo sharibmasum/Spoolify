@@ -303,7 +303,8 @@ Full detail goes in [docs/api.md](api.md) as each ships; this is the shape of wh
 | `POST /api/orgs/:id/invites` | Invite a user with a role | org admin |
 | `PATCH /api/users/:username` | Change a user's role | org admin |
 | `POST /api/notifications` / `GET /api/notifications` | Create/list notification targets | org admin (create), operator+ (list own) |
-| `GET /api/datasets?environmentId=` | List datasets/members visible to the environment's mainframe user | operator+ |
+| `GET /api/datasets?environmentId=` | List datasets visible to the environment's mainframe user | operator+ |
+| `GET /api/datasets/:name/members?environmentId=` | List members of a partitioned dataset | operator+ |
 | `GET /api/datasets/:name/members/:member` | Read a member's content | operator+ |
 | `POST /api/jobs/:id/explain` | Run FR-23 AI explanation on a finished job | operator+ |
 | `POST /api/jobs/:id/suggest-fix` | Run FR-24 AI fix suggestion | operator+ |
@@ -379,6 +380,7 @@ This PRD says *what* to build. It is not where "how a feature actually works" be
 | `docs/scheduling.md` | How one-off and cron schedules fire, survive restarts, and are now environment-scoped | FR-15/FR-20 |
 | `docs/chains.md` | The chain state machine, how failures stop a chain, how it's now environment-scoped | FR-20 |
 | `docs/environments.md` | How organizations and environments are modeled, health-checked, and switched between | FR-17/18 |
+| `docs/datasets.md` | Read-only dataset and member browsing | FR-22 |
 | `docs/notifications.md` | Event types, delivery, retry/backoff behavior | FR-21 |
 | `docs/ai-assist.md` | Exactly what gets sent to the LLM, the grounding/guardrail prompt, and why it never auto-submits | FR-23/24 |
 | `docs/ci-integration.md` | How a pipeline authenticates with an API key and consumes the job callback | FR-25/26 |

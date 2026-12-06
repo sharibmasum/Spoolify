@@ -1,4 +1,4 @@
-const NAV_ITEMS = ["Jobs", "History", "Chains", "Schedules", "Queues", "Logs"];
+const NAV_ITEMS = ["Jobs", "History", "Chains", "Schedules", "Datasets", "Queues", "Logs"];
 
 export default function Header({
   activePage = "Jobs",

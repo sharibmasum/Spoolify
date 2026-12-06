@@ -13,7 +13,7 @@ import { createScheduleRouter } from "./routes/schedule-routes.js";
 import { createUserRouter } from "./routes/user-routes.js";
 import { createScheduler } from "./lib/scheduler.js";
 import { SESSION_COOKIE, normalizeUsername } from "./lib/auth.js";
-import { validateDatasetMember } from "./lib/mainframe.js";
+import { validateDatasetPath } from "./lib/mainframe.js";
 
 const HISTORY_SOURCE = "mock";
 
@@ -426,7 +426,13 @@ app.get("/api/datasets", operator, (req, res) => {
   res.json((datasets.get(req.environment.id) ?? []).map(({ name, type }) => ({ name, type })));
 });
 
-app.get("/api/datasets/:name/members/:member", operator, validateDatasetMember, (req, res) => {
+app.get("/api/datasets/:name/members", operator, validateDatasetPath, (req, res) => {
+  const dataset = datasets.get(req.environment.id)?.find((entry) => entry.name === req.params.name);
+  if (!dataset) return res.status(404).json({ error: "Dataset not found" });
+  res.json(Array.from(dataset.members.keys(), (name) => ({ name })));
+});
+
+app.get("/api/datasets/:name/members/:member", operator, validateDatasetPath, (req, res) => {
   const { name, member } = req.params;
   const dataset = datasets.get(req.environment.id)?.find((entry) => entry.name === name);
   const content = dataset?.members.get(member);

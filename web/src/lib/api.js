@@ -68,6 +68,27 @@ export function getSpoolFile(id, fileId) {
   return request(`${jobPath(id)}/files/${encodeURIComponent(fileId)}`);
 }
 
+export function listEnvironments(orgId) {
+  return request(`/api/orgs/${encodeURIComponent(orgId)}/environments`);
+}
+
+function datasetRequest(path, environmentId) {
+  const query = new URLSearchParams({ environmentId });
+  return request(`/api/datasets${path}?${query}`);
+}
+
+export function listDatasets(environmentId) {
+  return datasetRequest("", environmentId);
+}
+
+export function listDatasetMembers(environmentId, dataset) {
+  return datasetRequest(`/${encodeURIComponent(dataset)}/members`, environmentId);
+}
+
+export function getDatasetMember(environmentId, dataset, member) {
+  return datasetRequest(`/${encodeURIComponent(dataset)}/members/${encodeURIComponent(member)}`, environmentId);
+}
+
 export async function getCurrentUser() {
   try {
     return await request("/api/me");

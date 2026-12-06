@@ -73,14 +73,23 @@ const DATASETS = "/zosmf/restfiles/ds";
 const DATASET_NAME = /^[A-Z@#$][A-Z0-9@#$-]{0,7}(\.[A-Z@#$][A-Z0-9@#$-]{0,7})*$/i;
 const MEMBER_NAME = /^[A-Z@#$][A-Z0-9@#$]{0,7}$/i;
 
-export function validateDatasetMember(req, res, next) {
+export function validateDatasetPath(req, res, next) {
   const { name, member } = req.params;
-  if (name.length > 44 || !DATASET_NAME.test(name) || !MEMBER_NAME.test(member)) {
+  if (name.length > 44 || !DATASET_NAME.test(name) || (member !== undefined && !MEMBER_NAME.test(member))) {
     return res.status(400).json({ error: "Invalid dataset or member name" });
   }
   req.params.name = name.toUpperCase();
-  req.params.member = member.toUpperCase();
+  if (member !== undefined) req.params.member = member.toUpperCase();
   next();
+}
+
+export async function listDatasetMembers(session, name) {
+  const path = EncodeUri.encUriPathForZos(session, `${DATASETS}/${name}/member`);
+  const { items } = await ZosmfRestClient.getExpectJSON(session, path, [
+    ZosmfHeaders.ACCEPT_ENCODING,
+    ZosmfHeaders.X_IBM_MAX_ITEMS,
+  ]);
+  return items.map(({ member }) => ({ name: member }));
 }
 
 export async function listDatasets(session) {

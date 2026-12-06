@@ -12,8 +12,8 @@ import { createEnvironmentScope } from "./lib/environment-scope.js";
 import { createEnvironmentStore, ensureDefaultEnvironment, startHealthChecks } from "./lib/environments.js";
 import { createEnvironmentStreams, POLL_MS } from "./lib/job-stream.js";
 import {
-  buildSession, HISTORY_SOURCE, listDatasets, readDatasetMember, readSpoolContent, toApiFile, toApiJob,
-  validateDatasetMember,
+  buildSession, HISTORY_SOURCE, listDatasetMembers, listDatasets, readDatasetMember, readSpoolContent,
+  toApiFile, toApiJob, validateDatasetPath,
 } from "./lib/mainframe.js";
 import { createOrgRouter } from "./routes/org-routes.js";
 import { createScheduleRouter } from "./routes/schedule-routes.js";
@@ -276,9 +276,18 @@ app.get(
 );
 
 app.get(
+  "/api/datasets/:name/members",
+  write,
+  validateDatasetPath,
+  route(async (req, res) => {
+    res.json(await listDatasetMembers(buildSession(req.environment.id), req.params.name));
+  }, "Dataset")
+);
+
+app.get(
   "/api/datasets/:name/members/:member",
   write,
-  validateDatasetMember,
+  validateDatasetPath,
   route(async (req, res) => {
     const { name, member } = req.params;
     const content = await readDatasetMember(buildSession(req.environment.id), name, member);

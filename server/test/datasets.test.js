@@ -104,6 +104,19 @@ test("reads member text and maps a missing member to a dataset error", async () 
   expect(await request(path, "operator")).toEqual([404, { error: "Dataset member not found" }]);
 });
 
+test("lists members of a PDS using the selected environment", async () => {
+  zosmf.list.mockResolvedValueOnce({ items: [{ member: "HELLO" }, { member: "WORLD" }] });
+  const path = "/api/datasets/demo.jcl/members?environmentId=env_datab";
+  expect(await request(path, "operator")).toEqual([200, [{ name: "HELLO" }, { name: "WORLD" }]]);
+  expect(zosmf.list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ ISession: expect.objectContaining({ user: "env_datab" }) }),
+    "/zosmf/restfiles/ds/DEMO.JCL/member",
+    expect.arrayContaining([{ "X-IBM-Max-Items": "0" }]),
+  );
+  zosmf.list.mockRejectedValueOnce(Object.assign(new Error("missing"), { errorCode: "404" }));
+  expect(await request(path, "operator")).toEqual([404, { error: "Dataset not found" }]);
+});
+
 test("the shared reader preserves the spool content response and z/OSMF path", async () => {
   zosmf.jobStatus.mockResolvedValueOnce({ jobname: "HELLO", jobid: "JOB00001", status: "OUTPUT" });
   zosmf.spoolFiles.mockResolvedValueOnce([
@@ -122,7 +135,7 @@ test("the shared reader preserves the spool content response and z/OSMF path", a
 test("rejects unauthorized, ambiguous, and malformed requests before contacting z/OSMF", async () => {
   zosmf.list.mockClear();
   zosmf.text.mockClear();
-  for (const path of ["/api/datasets", "/api/datasets/DEMO.JCL/members/HELLO"]) {
+  for (const path of ["/api/datasets", "/api/datasets/DEMO.JCL/members", "/api/datasets/DEMO.JCL/members/HELLO"]) {
     const scoped = `${path}?environmentId=env_dataa`;
     expect((await request(scoped))[0]).toBe(401);
     expect((await request(scoped, "viewer"))[0]).toBe(403);
