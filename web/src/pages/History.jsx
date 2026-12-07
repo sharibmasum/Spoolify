@@ -1,3 +1,4 @@
+import { useEnvironmentId } from "../lib/environment.js";
 import { useEffect, useState } from "react";
 import PageShell from "../components/PageShell.jsx";
 import FilterBar, { EMPTY_FILTERS } from "../components/FilterBar.jsx";
@@ -25,9 +26,9 @@ function formatTime(iso) {
 
 // Past jobs from GET /api/history (SPOOL-10). Unlike the live Jobs page,
 // filtering happens on the server, because history can get long.
-//   onNavigate(page)      – switch pages from the header
 //   onRerun(jcl, entry)   – load a job's original JCL into the submit form
-export default function History({ onNavigate, onRerun }) {
+export default function History({ onRerun }) {
+  const environmentId = useEnvironmentId();
   const [filters, setFilters] = useState(EMPTY_HISTORY_FILTERS);
   const [rows, setRows] = useState(null); // null = loading
   const [error, setError] = useState(null);
@@ -41,7 +42,7 @@ export default function History({ onNavigate, onRerun }) {
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    listHistory(filters)
+    listHistory(filters, environmentId)
       .then((list) => {
         if (cancelled) return;
         setRows(list);
@@ -53,13 +54,13 @@ export default function History({ onNavigate, onRerun }) {
     return () => {
       cancelled = true; // ignore answers to older filter values
     };
-  }, [filters, reloadKey]);
+  }, [environmentId, filters, reloadKey]);
 
   async function handleRerun(row) {
     setRerunError(null);
     setRerunningId(row.historyId);
     try {
-      const entry = await getHistoryEntry(row.historyId);
+      const entry = await getHistoryEntry(row.historyId, environmentId);
       if (!entry?.jcl) throw new Error("This entry has no saved JCL.");
       onRerun(entry.jcl, entry);
     } catch (err) {
@@ -187,8 +188,6 @@ export default function History({ onNavigate, onRerun }) {
     <PageShell
       title="History"
       description="Past jobs, newest first. Click a job to see its output, or re-run it."
-      activePage="History"
-      onNavigate={onNavigate}
     >
       <FilterBar filters={filters} onChange={setFilters}>
         <label className="filter-bar__field">

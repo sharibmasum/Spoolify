@@ -557,6 +557,10 @@ export function getOrganization(id) {
   return db.prepare("SELECT * FROM organizations WHERE id = ?").get(id) ?? null;
 }
 
+export function listOrganizations() {
+  return db.prepare("SELECT * FROM organizations ORDER BY created_at, id").all();
+}
+
 // fields: id, orgId, name, zosmfBaseUrl, credentials (already encrypted), status, checkedAt.
 export function insertEnvironment(fields) {
   db.prepare(

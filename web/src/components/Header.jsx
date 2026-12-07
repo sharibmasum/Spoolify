@@ -6,6 +6,9 @@ export default function Header({
   user,
   onLogout,
   loggingOut,
+  environmentGroups,
+  environmentId,
+  onEnvironmentChange,
 }) {
   return (
     <header className="app-header">
@@ -35,6 +38,20 @@ export default function Header({
 
       {user && (
         <div className="app-header__account">
+          {environmentGroups?.length > 0 && (
+            <label className="app-header__environment">
+              Environment
+              <select className="select" value={environmentId} onChange={(e) => onEnvironmentChange(e.target.value)}>
+                {environmentGroups.map((group) => (
+                  <optgroup key={group.id} label={group.name}>
+                    {group.environments.map(({ id, name }) => (
+                      <option key={id} value={id}>{name}</option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+          )}
           <span>Signed in as <strong>{user.username}</strong></span>
           <button
             className="button button--secondary"

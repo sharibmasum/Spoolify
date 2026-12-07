@@ -1,3 +1,4 @@
+import { useEnvironmentId } from "../lib/environment.js";
 import { useCallback, useEffect, useState } from "react";
 import PageShell from "../components/PageShell.jsx";
 import JclEditor from "../components/JclEditor.jsx";
@@ -85,6 +86,7 @@ function firstJclLine(jcl) {
 }
 
 function ScheduleForm({ onCreated }) {
+  const environmentId = useEnvironmentId();
   const [jcl, setJcl] = useState(JCL_TEMPLATES[0].jcl);
   const [name, setName] = useState("");
   const [mode, setMode] = useState("once"); // "once" | "repeat"
@@ -118,7 +120,7 @@ function ScheduleForm({ onCreated }) {
 
     setSaving(true);
     try {
-      const schedule = await createSchedule(payload);
+      const schedule = await createSchedule(payload, environmentId);
       setCreated(schedule);
       onCreated(schedule);
       if (mode === "once") setRunAt(defaultRunAt());
@@ -241,19 +243,20 @@ function ScheduleForm({ onCreated }) {
 
 // Jobs this schedule has submitted so far (fetched when the row is opened).
 function FireHistory({ scheduleId, lastRunAt }) {
+  const environmentId = useEnvironmentId();
   const [jobs, setJobs] = useState(null);
   const [error, setError] = useState(null);
 
   // lastRunAt changes every time the schedule fires, so the list stays current.
   useEffect(() => {
     let cancelled = false;
-    listScheduleJobs(scheduleId)
+    listScheduleJobs(scheduleId, environmentId)
       .then((list) => !cancelled && setJobs(list))
       .catch((err) => !cancelled && setError(err.message));
     return () => {
       cancelled = true;
     };
-  }, [scheduleId, lastRunAt]);
+  }, [environmentId, scheduleId, lastRunAt]);
 
   if (error) return <p className="schedule-list__error">Couldn't load fire history: {error}</p>;
   if (!jobs) return <p className="schedule-message">Loading fire history…</p>;
@@ -343,8 +346,9 @@ function ScheduleRow({ schedule, busy, expanded, onToggleExpand, onToggleEnabled
 }
 
 // Create, view, pause/resume and delete schedules (SPOOL-13) through
-// /api/schedules. onNavigate(page) switches pages from the header.
-export default function Scheduler({ onNavigate, user, onLogout, loggingOut }) {
+// /api/schedules.
+export default function Scheduler() {
+  const environmentId = useEnvironmentId();
   const [schedules, setSchedules] = useState(null); // null = loading
   const [loadError, setLoadError] = useState(null);
   const [actionError, setActionError] = useState(null);
@@ -353,12 +357,12 @@ export default function Scheduler({ onNavigate, user, onLogout, loggingOut }) {
 
   const refresh = useCallback(async () => {
     try {
-      setSchedules(await listSchedules());
+      setSchedules(await listSchedules(environmentId));
       setLoadError(null);
     } catch (err) {
       setLoadError(err.message);
     }
-  }, []);
+  }, [environmentId]);
 
   useEffect(() => {
     refresh();
@@ -375,7 +379,7 @@ export default function Scheduler({ onNavigate, user, onLogout, loggingOut }) {
     setBusyId(schedule.id);
     try {
       // Use the server's answer right away so the row flips immediately.
-      const updated = await setScheduleEnabled(schedule.id, !schedule.enabled);
+      const updated = await setScheduleEnabled(schedule.id, !schedule.enabled, environmentId);
       setSchedules((prev) => prev?.map((s) => (s.id === updated.id ? updated : s)));
     } catch (err) {
       setActionError(describeError(err));
@@ -392,7 +396,7 @@ export default function Scheduler({ onNavigate, user, onLogout, loggingOut }) {
     setActionError(null);
     setBusyId(schedule.id);
     try {
-      await deleteSchedule(schedule.id);
+      await deleteSchedule(schedule.id, environmentId);
       setSchedules((prev) => prev?.filter((s) => s.id !== schedule.id));
       if (expandedId === schedule.id) setExpandedId(null);
     } catch (err) {
@@ -447,11 +451,6 @@ export default function Scheduler({ onNavigate, user, onLogout, loggingOut }) {
     <PageShell
       title="Schedules"
       description="Run saved JCL once at a set time, or repeatedly on a cron timetable."
-      activePage="Schedules"
-      onNavigate={onNavigate}
-      user={user}
-      onLogout={onLogout}
-      loggingOut={loggingOut}
     >
       <ScheduleForm onCreated={refresh} />
 

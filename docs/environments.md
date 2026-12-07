@@ -13,9 +13,22 @@ API details are in [api.md](api.md) §§23–26 and "Environment routing".
 - Every job, schedule, chain and history route, and the job stream, works in
   one environment and sees only its rows (below). Every schedule, chain and
   history row has an `environment_id` and that environment's `org_id`.
-- **Not yet:** an automated cross-organization isolation suite (CC-07), the
-  environment switcher in the web app (NB-03), and an API to switch a user's
-  active organization. Per-org roles (SPOOL-39) are in [auth.md](auth.md).
+- The web app has a header switcher for accessible environments (SPOOL-54).
+  Per-org roles (SPOOL-39) are in [auth.md](auth.md).
+
+## Switching environments in the web app
+
+The header groups environments by organization using `GET /api/orgs` and
+`GET /api/orgs/:id/environments`. It initially selects the first environment
+in the user's default organization when available. The selection applies to
+the current signed-in session in the page.
+
+Jobs, History, Chains, Schedules, and Datasets send the selected
+`environmentId` on each request. Switching preserves the current page and
+resets its lists, dialogs, and drafts. The old job event stream closes and
+the app opens a stream and loads a fresh snapshot for the new environment.
+In-flight results belong to the old view and cannot populate the new one.
+The server enforces organization visibility and the role needed by each route.
 
 ## Data model
 

@@ -1,3 +1,4 @@
+import { useEnvironmentId } from "../lib/environment.js";
 import { useEffect, useState } from "react";
 import PageShell from "../components/PageShell.jsx";
 import ChainBuilder from "../components/ChainBuilder.jsx";
@@ -10,8 +11,8 @@ const RECENT_COUNT = 5;
 
 // Job chains (SPOOL-15): build a chain of JCL steps and watch each chain run
 // as a left-to-right flow. Each ChainView refreshes itself while it runs.
-//   onNavigate(page) – switch pages from the header
-export default function Chains({ onNavigate, user, onLogout, loggingOut }) {
+export default function Chains() {
+  const environmentId = useEnvironmentId();
   const [chains, setChains] = useState(null); // null = loading
   const [error, setError] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -20,7 +21,7 @@ export default function Chains({ onNavigate, user, onLogout, loggingOut }) {
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    listChains()
+    listChains(environmentId)
       .then((list) => {
         if (!cancelled) setChains(list);
       })
@@ -30,7 +31,7 @@ export default function Chains({ onNavigate, user, onLogout, loggingOut }) {
     return () => {
       cancelled = true;
     };
-  }, [reloadKey]);
+  }, [environmentId, reloadKey]);
 
   function upsertChain(updated) {
     setChains((prev) => {
@@ -75,11 +76,6 @@ export default function Chains({ onNavigate, user, onLogout, loggingOut }) {
     <PageShell
       title="Chains"
       description="Run JCL steps one after another, stopping at the first step that fails."
-      activePage="Chains"
-      onNavigate={onNavigate}
-      user={user}
-      onLogout={onLogout}
-      loggingOut={loggingOut}
     >
       <ChainBuilder onStarted={upsertChain} />
       <div className="chains-list">

@@ -11,6 +11,7 @@ vi.mock("../lib/api.js", () => ({
 
 import { getSpoolFile, listSpoolFiles } from "../lib/api.js";
 import OutputViewer from "./OutputViewer.jsx";
+import { EnvironmentContext } from "../lib/environment.js";
 
 const file = { id: "1", ddName: "JESMSGLG", stepName: "JES2", procStep: null };
 const baseJob = {
@@ -33,11 +34,15 @@ describe("OutputViewer", () => {
     listSpoolFiles.mockResolvedValue([file]);
     getSpoolFile.mockResolvedValue({ ...file, content });
 
-    const { container } = render(<OutputViewer job={job} onJobUpdate={vi.fn()} onClose={vi.fn()} />);
+    const { container } = render(
+      <EnvironmentContext.Provider value="env_test">
+        <OutputViewer job={job} onJobUpdate={vi.fn()} onClose={vi.fn()} />
+      </EnvironmentContext.Provider>
+    );
 
     expect(await screen.findByRole("tab", { name: "JESMSGLG" })).not.toBeNull();
     await waitFor(() => expect(container.querySelector("[role=tabpanel]").textContent).toContain(content));
-    expect(listSpoolFiles).toHaveBeenCalledWith(job.id);
-    expect(getSpoolFile).toHaveBeenCalledWith(job.id, file.id);
+    expect(listSpoolFiles).toHaveBeenCalledWith(job.id, "env_test");
+    expect(getSpoolFile).toHaveBeenCalledWith(job.id, file.id, "env_test");
   });
 });

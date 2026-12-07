@@ -1,3 +1,4 @@
+import { useEnvironmentId } from "../lib/environment.js";
 import { useEffect, useState } from "react";
 import StatusBadge from "./StatusBadge.jsx";
 import { cancelJob, getDatasetMember, getJob, getSpoolFile, listSpoolFiles } from "../lib/api.js";
@@ -19,6 +20,7 @@ export default function OutputViewer({ job, member, onJobUpdate, onClose }) {
 }
 
 function JobOutput({ job, onJobUpdate, onClose }) {
+  const environmentId = useEnvironmentId();
   const finished = job.status === "OUTPUT";
   const [files, setFiles] = useState(null); // null = not loaded yet
   const [activeFileId, setActiveFileId] = useState(null);
@@ -42,7 +44,7 @@ function JobOutput({ job, onJobUpdate, onClose }) {
     setCanceling(true);
 
     try {
-      await cancelJob(job.id);
+      await cancelJob(job.id, environmentId);
       // The next job update will hide the button when the job reaches OUTPUT.
     } catch (err) {
       setCancelError(err.message);
@@ -58,7 +60,7 @@ function JobOutput({ job, onJobUpdate, onClose }) {
 
     async function refresh() {
       try {
-        const latest = await getJob(job.id);
+        const latest = await getJob(job.id, environmentId);
         if (cancelled) return;
         setError(null);
         onJobUpdate(latest);
@@ -73,13 +75,13 @@ function JobOutput({ job, onJobUpdate, onClose }) {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [job.id, finished, gone]);
+  }, [environmentId, job.id, finished, gone]);
 
   useEffect(() => {
     if (!finished || gone) return;
     let cancelled = false;
 
-    listSpoolFiles(job.id)
+    listSpoolFiles(job.id, environmentId)
       .then((list) => {
         if (cancelled) return;
         setError(null);
@@ -93,14 +95,14 @@ function JobOutput({ job, onJobUpdate, onClose }) {
     return () => {
       cancelled = true;
     };
-  }, [job.id, finished, gone]);
+  }, [environmentId, job.id, finished, gone]);
 
   // Load a file's text the first time its tab is opened.
   useEffect(() => {
     if (activeFileId === null || contents[activeFileId] !== undefined) return;
     let cancelled = false;
 
-    getSpoolFile(job.id, activeFileId)
+    getSpoolFile(job.id, activeFileId, environmentId)
       .then((file) => {
         if (!cancelled) {
           setContents((prev) => ({ ...prev, [activeFileId]: file.content }));
@@ -113,7 +115,7 @@ function JobOutput({ job, onJobUpdate, onClose }) {
     return () => {
       cancelled = true;
     };
-  }, [job.id, activeFileId, contents]);
+  }, [environmentId, job.id, activeFileId, contents]);
 
   let body;
   if (gone) {

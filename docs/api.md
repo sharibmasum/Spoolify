@@ -953,6 +953,12 @@ Errors: `400` (bad or unknown field), `401`, `403`, `415`.
 `GET /api/orgs/:id` returns `200 OK` with the organization. Errors: `401`,
 `404`.
 
+`GET /api/orgs` returns `200 OK` with the organizations the signed-in user
+can access. It lists the user's memberships, or all organizations for a
+platform admin. Each entry includes the organization fields and the caller's
+`role` in that organization, or `null` for access through platform admin
+status alone. Signed-out requests return `401`.
+
 ## 25. Register an environment
 
 `POST /api/orgs/:id/environments` with `Content-Type: application/json`.

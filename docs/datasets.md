@@ -6,7 +6,7 @@ the same read-only `OutputViewer` dialog that displays job spool text. Use
 **Close** or Escape to return to the member list, and **Back to datasets** to
 choose another dataset.
 
-The page selects from the signed-in user's organization environments. Each
+The page uses the environment selected in the app header. Each
 catalog, member list, and content request passes the selected environment ID.
 Switching environments resets the selection. The API uses the configured
 mainframe account and enforces access on each request. See the

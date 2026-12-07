@@ -11,6 +11,7 @@ import {
   insertOrganization,
   listAllEnvironments,
   listEnvironments,
+  listOrganizations,
   recordEnvironmentCheck,
 } from "./db.js";
 
@@ -148,6 +149,10 @@ export function createEnvironmentStore({ probe = probeZosmf } = {}) {
     getOrganization(id) {
       const row = getOrganization(id);
       return row ? toApiOrganization(row) : null;
+    },
+
+    listOrganizations() {
+      return listOrganizations().map(toApiOrganization);
     },
 
     listEnvironments(orgId) {

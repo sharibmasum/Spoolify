@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { environmentPath } from "./api.js";
 
 // Base URL for the API. Leave VITE_API_URL unset in dev to go through the
 // Vite proxy (see vite.config.js), or set it to e.g. http://localhost:4000
@@ -18,7 +19,7 @@ const MAX_POLL_INTERVAL_MS = 15000;
  *
  * Returns the current mode: "connecting" | "live" | "polling".
  */
-export function useJobStream({ onJob, onDelete, onSnapshot }) {
+export function useJobStream({ environmentId, onJob, onDelete, onSnapshot }) {
   const [mode, setMode] = useState("connecting");
 
   // Keep the latest handlers in a ref so the connection is opened once,
@@ -37,7 +38,7 @@ export function useJobStream({ onJob, onDelete, onSnapshot }) {
     // Returns true if the server answered.
     async function fetchSnapshot() {
       try {
-        const res = await fetch(`${API_URL}/api/jobs`);
+        const res = await fetch(API_URL + environmentPath("/api/jobs", environmentId));
         if (!res.ok) return false;
         const jobs = await res.json();
         if (!disposed && Array.isArray(jobs)) handlers.current.onSnapshot?.(jobs);
@@ -83,9 +84,10 @@ export function useJobStream({ onJob, onDelete, onSnapshot }) {
 
     function openStream() {
       source?.close();
-      source = new EventSource(`${API_URL}/api/stream`);
+      source = new EventSource(API_URL + environmentPath("/api/stream", environmentId));
 
       source.onopen = () => {
+        if (disposed) return;
         setMode("live");
         stopPolling();
         // The stream doesn't replay missed events, so resync on every (re)connect.
@@ -93,11 +95,13 @@ export function useJobStream({ onJob, onDelete, onSnapshot }) {
       };
 
       source.onmessage = (event) => {
+        if (disposed) return;
         const job = parseJson(event.data);
         if (job?.id) handlers.current.onJob?.(job);
       };
 
       source.addEventListener("job-deleted", (event) => {
+        if (disposed) return;
         const data = parseJson(event.data);
         if (data?.id) handlers.current.onDelete?.(data);
       });
@@ -106,7 +110,7 @@ export function useJobStream({ onJob, onDelete, onSnapshot }) {
       // don't close or reopen the stream here; we just poll until onopen
       // fires again.
       source.onerror = () => {
-        startPolling();
+        if (!disposed) startPolling();
       };
     }
 
@@ -121,7 +125,7 @@ export function useJobStream({ onJob, onDelete, onSnapshot }) {
       source?.close();
       stopPolling();
     };
-  }, []);
+  }, [environmentId]);
 
   return mode;
 }

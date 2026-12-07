@@ -107,6 +107,7 @@ test("browse a PDS member in the shared read-only output viewer", async ({ page 
   });
   expect(registered.status()).toBe(201);
   const environment = await registered.json();
+  await page.reload();
 
   await page.getByRole("link", { name: "Datasets", exact: true }).click();
   await page.getByRole("button", { name: "DEMO.JCL", exact: true }).click();
@@ -121,4 +122,55 @@ test("browse a PDS member in the shared read-only output viewer", async ({ page 
   await page.getByLabel("Environment").selectOption(environment.id);
   await expect(page.getByText("No datasets available.")).toBeVisible();
   await expect(page.getByRole("button", { name: "HELLO", exact: true })).toHaveCount(0);
+});
+
+test("switching environments clears old results and scopes navigation and submits", async ({ page }) => {
+  await page.goto("/");
+  await login(page);
+  const org = await (await page.request.post("/api/orgs", { data: { name: "Switcher test" } })).json();
+  const response = await page.request.post(`/api/orgs/${org.id}/environments`, {
+    data: { name: "Alternate", zosmfBaseUrl: "https://alternate.invalid", username: "Z1", password: "mock" },
+  });
+  expect(response.status()).toBe(201);
+  const { id } = await response.json();
+  await page.reload();
+
+  const seeded = await page.request.post("/api/jobs?environmentId=env_default", { data: { jcl: jcl("PREVJOB") } });
+  expect(seeded.status()).toBe(201);
+  const previousJob = page.getByRole("button", { name: /^View output for PREVJOB / });
+  await expect(previousJob).toBeVisible();
+  let releaseSnapshot;
+  const delayed = new Promise((resolve) => { releaseSnapshot = resolve; });
+  await page.route(`**/api/jobs?environmentId=${id}`, async (route) => {
+    await delayed;
+    await route.continue();
+  });
+
+  const stream = page.waitForRequest((request) => request.url().endsWith(`/api/stream?environmentId=${id}`));
+  try {
+    await page.getByLabel("Environment").selectOption(id);
+    await stream;
+    await expect(page.getByText("Loading jobs…")).toBeVisible();
+    await expect(previousJob).toHaveCount(0);
+  } finally {
+    releaseSnapshot();
+  }
+
+  for (const [label, path] of [["History", "/api/history"], ["Chains", "/api/chains"], ["Schedules", "/api/schedules"]]) {
+    const requested = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname === path && url.searchParams.get("environmentId") === id;
+    });
+    await page.getByRole("link", { name: label, exact: true }).click();
+    await requested;
+    await expect(page.getByLabel("Environment")).toHaveValue(id);
+  }
+
+  await page.getByRole("link", { name: "Jobs", exact: true }).click();
+  const submit = page.waitForResponse((response) =>
+    response.request().method() === "POST" && response.url().endsWith(`/api/jobs?environmentId=${id}`)
+  );
+  await page.getByRole("textbox", { name: "JCL", exact: true }).fill(jcl("SCOPED"));
+  await page.getByRole("button", { name: "Submit", exact: true }).click();
+  expect(await (await submit).json()).toMatchObject({ name: "SCOPED", environmentId: id });
 });

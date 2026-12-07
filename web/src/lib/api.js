@@ -40,32 +40,42 @@ export async function request(path, options) {
   return body;
 }
 
+export function environmentPath(path, environmentId) {
+  if (!environmentId) return path;
+  const query = new URLSearchParams({ environmentId });
+  return `${path}${path.includes("?") ? "&" : "?"}${query}`;
+}
+
 function jobPath(id) {
   return `/api/jobs/${encodeURIComponent(id)}`;
 }
 
-export function submitJob(jcl) {
-  return request("/api/jobs", {
+export function submitJob(jcl, environmentId) {
+  return request(environmentPath("/api/jobs", environmentId), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jcl }),
   });
 }
 
-export function cancelJob(id) {
-  return request(jobPath(id), { method: "DELETE" });
+export function cancelJob(id, environmentId) {
+  return request(environmentPath(jobPath(id), environmentId), { method: "DELETE" });
 }
 
-export function getJob(id) {
-  return request(jobPath(id));
+export function getJob(id, environmentId) {
+  return request(environmentPath(jobPath(id), environmentId));
 }
 
-export function listSpoolFiles(id) {
-  return request(`${jobPath(id)}/files`);
+export function listSpoolFiles(id, environmentId) {
+  return request(environmentPath(`${jobPath(id)}/files`, environmentId));
 }
 
-export function getSpoolFile(id, fileId) {
-  return request(`${jobPath(id)}/files/${encodeURIComponent(fileId)}`);
+export function getSpoolFile(id, fileId, environmentId) {
+  return request(environmentPath(`${jobPath(id)}/files/${encodeURIComponent(fileId)}`, environmentId));
+}
+
+export function listOrganizations() {
+  return request("/api/orgs");
 }
 
 export function listEnvironments(orgId) {
@@ -73,8 +83,7 @@ export function listEnvironments(orgId) {
 }
 
 function datasetRequest(path, environmentId) {
-  const query = new URLSearchParams({ environmentId });
-  return request(`/api/datasets${path}?${query}`);
+  return request(environmentPath(`/api/datasets${path}`, environmentId));
 }
 
 export function listDatasets(environmentId) {
@@ -111,19 +120,19 @@ export function logout() {
 }
 
 // filters: { name, owner, status, from, to }; empty values are left out.
-export function listHistory(filters = {}) {
+export function listHistory(filters = {}, environmentId) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) {
     const v = typeof value === "string" ? value.trim() : value;
     if (v) params.set(key, v);
   }
   const query = params.toString();
-  return request(`/api/history${query ? `?${query}` : ""}`);
+  return request(environmentPath(`/api/history${query ? `?${query}` : ""}`, environmentId));
 }
 
 // One history entry, including the original `jcl`.
-export function getHistoryEntry(historyId) {
-  return request(`/api/history/${encodeURIComponent(historyId)}`);
+export function getHistoryEntry(historyId, environmentId) {
+  return request(environmentPath(`/api/history/${encodeURIComponent(historyId)}`, environmentId));
 }
 
 function chainPath(id) {
@@ -132,22 +141,22 @@ function chainPath(id) {
 
 // Starts a job chain (SPOOL-8): steps is a list of JCL strings, run in order.
 // Resolves straight away with the chain; poll getChain for progress.
-export function startChain(steps) {
-  return request("/api/chains", {
+export function startChain(steps, environmentId) {
+  return request(environmentPath("/api/chains", environmentId), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ steps }),
   });
 }
 
-export function listChains() {
-  return request("/api/chains");
+export function listChains(environmentId) {
+  return request(environmentPath("/api/chains", environmentId));
 }
 
-export function getChain(id) {
-  return request(chainPath(id));
+export function getChain(id, environmentId) {
+  return request(environmentPath(chainPath(id), environmentId));
 }
 
-export function cancelChain(id) {
-  return request(`${chainPath(id)}/cancel`, { method: "POST" });
+export function cancelChain(id, environmentId) {
+  return request(environmentPath(`${chainPath(id)}/cancel`, environmentId), { method: "POST" });
 }
