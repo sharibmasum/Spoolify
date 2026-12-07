@@ -127,8 +127,7 @@ test("browse a PDS member in the shared read-only output viewer", async ({ page 
 test("switching environments clears old results and scopes navigation and submits", async ({ page }) => {
   await page.goto("/");
   await login(page);
-  const org = await (await page.request.post("/api/orgs", { data: { name: "Switcher test" } })).json();
-  const response = await page.request.post(`/api/orgs/${org.id}/environments`, {
+  const response = await page.request.post("/api/orgs/org_default/environments", {
     data: { name: "Alternate", zosmfBaseUrl: "https://alternate.invalid", username: "Z1", password: "mock" },
   });
   expect(response.status()).toBe(201);
@@ -173,4 +172,83 @@ test("switching environments clears old results and scopes navigation and submit
   await page.getByRole("textbox", { name: "JCL", exact: true }).fill(jcl("SCOPED"));
   await page.getByRole("button", { name: "Submit", exact: true }).click();
   expect(await (await submit).json()).toMatchObject({ name: "SCOPED", environmentId: id });
+});
+
+test("viewers can browse but only operators and admins see write controls", async ({ page }) => {
+  await page.goto("/");
+  await login(page);
+  const createdOrg = await page.request.post("/api/orgs", { data: { name: "Read-only org" } });
+  expect(createdOrg.status()).toBe(201);
+  const { id: orgId } = await createdOrg.json();
+  const createdEnvironment = await page.request.post(`/api/orgs/${orgId}/environments`, {
+    data: { name: "Read-only environment", zosmfBaseUrl: "https://readonly.invalid", username: "Z1", password: "mock" },
+  });
+  expect(createdEnvironment.status()).toBe(201);
+  const { id: readOnlyEnvironmentId } = await createdEnvironment.json();
+  const mockLogin = await page.request.post("/api/login", { data: { username: "ROLEUSER", password: "mock" } });
+  expect(mockLogin.ok()).toBe(true);
+  const setRole = async (role) => {
+    const response = await page.request.patch("/api/users/ROLEUSER", { data: { role } });
+    expect(response.ok()).toBe(true);
+    await page.reload();
+  };
+  const create = async (path, data) => {
+    const response = await page.request.post(`${path}?environmentId=env_default`, { data });
+    expect(response.ok()).toBe(true);
+  };
+  const visit = (name) => page.getByRole("link", { name, exact: true }).click();
+  const submit = page.getByRole("button", { name: "Submit", exact: true });
+  const job = page.getByRole("button", { name: /^View output for ROLEJOB / });
+  const cancel = page.getByRole("button", { name: "Cancel job", exact: true });
+  const rerun = page.getByRole("button", { name: /^Re-run ROLEJOB / });
+  const createSchedule = page.getByRole("button", { name: "Create schedule", exact: true });
+  const pause = page.getByRole("button", { name: "Pause Role test schedule", exact: true });
+  const deleteSchedule = page.getByRole("button", { name: "Delete Role test schedule", exact: true });
+  const addStep = page.getByRole("button", { name: "Add step", exact: true });
+  const chain = page.getByRole("region", { name: /^Chain started / }).filter({ hasText: "ROLECHN" });
+  const stop = chain.getByRole("button", { name: "Stop chain", exact: true });
+
+  await create("/api/schedules", { name: "Role test schedule", cron: "0 12 * * *", jcl: jcl("ROLESCH") });
+  await setRole("operator");
+  await expect(submit).toBeVisible();
+  await page.getByLabel("Environment").selectOption(readOnlyEnvironmentId);
+  await expect(submit).toHaveCount(0);
+  await page.getByLabel("Environment").selectOption("env_default");
+  await expect(submit).toBeVisible();
+  await create("/api/jobs", { jcl: jcl("ROLEJOB") });
+  await job.click();
+  await expect(cancel).toBeVisible();
+  await page.keyboard.press("Escape");
+  await visit("History");
+  await expect(rerun).toBeVisible();
+  await visit("Schedules");
+  await expect(createSchedule).toBeVisible();
+  await expect(pause).toBeVisible();
+  await expect(deleteSchedule).toBeVisible();
+  await create("/api/chains", { steps: [jcl("ROLECHN"), jcl("ROLESTEP")] });
+  await visit("Chains");
+  await expect(addStep).toBeVisible();
+  await expect(stop).toBeVisible();
+
+  // SMOKE remains a mock platform admin and can change the test user's role.
+  await page.request.post("/api/login", { data: { username: "SMOKE", password: "mock" } });
+  const demoted = await page.request.patch("/api/users/ROLEUSER", { data: { role: "viewer" } });
+  expect(demoted.ok()).toBe(true);
+  await page.request.post("/api/login", { data: { username: "ROLEUSER", password: "mock" } });
+  await page.reload();
+  await job.click();
+  await expect(page.getByRole("dialog", { name: "ROLEJOB" })).toBeVisible();
+  await expect(cancel).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(submit).toHaveCount(0);
+  await visit("History");
+  await expect(job).toBeVisible();
+  await expect(rerun).toHaveCount(0);
+  await visit("Schedules");
+  await page.getByRole("button", { name: "Show details for Role test schedule" }).click();
+  await expect(page.getByText("//ROLESCH JOB", { exact: false }).last()).toBeVisible();
+  for (const control of [createSchedule, pause, deleteSchedule]) await expect(control).toHaveCount(0);
+  await visit("Chains");
+  await expect(chain).toBeVisible();
+  for (const control of [addStep, stop]) await expect(control).toHaveCount(0);
 });

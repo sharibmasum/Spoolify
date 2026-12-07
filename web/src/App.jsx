@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import Login from "./components/Login.jsx";
 import { getCurrentUser, listEnvironments, listOrganizations, logout } from "./lib/api.js";
-import { EnvironmentContext } from "./lib/environment.js";
+import { EnvironmentContext, useCanOperate } from "./lib/environment.js";
 import Header from "./components/Header.jsx";
 import PageShell from "./components/PageShell.jsx";
 import JobList from "./components/JobList.jsx";
@@ -125,13 +125,12 @@ function SignedInDashboard({ user, onLogout, loggingOut, sessionError }) {
         <p className="submit-form__message submit-form__message--error" role="alert">{sessionError}</p>
       )}
       {environmentId ? (
-        <EnvironmentContext.Provider value={environmentId}>
+        <EnvironmentContext.Provider value={{ environmentId, role: organization.role }}>
           <Dashboard
             key={environmentId}
             page={page}
             setPage={setPage}
             environmentId={environmentId}
-            role={organization.role}
           />
         </EnvironmentContext.Provider>
       ) : (
@@ -145,7 +144,8 @@ function SignedInDashboard({ user, onLogout, loggingOut, sessionError }) {
   );
 }
 
-function Dashboard({ page, setPage, environmentId, role }) {
+function Dashboard({ page, setPage, environmentId }) {
+  const canOperate = useCanOperate();
   const [jobs, setJobs] = useState(null);
   const [selectedJobId, setSelectedJobId] = useState(null);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
@@ -211,12 +211,14 @@ function Dashboard({ page, setPage, environmentId, role }) {
           title="Jobs"
           description="Jobs submitted to the mainframe, newest first."
         >
-          <SubmitForm
-            key={rerun?.n ?? 0}
-            initialJcl={rerun?.jcl}
-            initialNote={rerun?.note}
-            onSubmitted={upsertJob}
-          />
+          {canOperate && (
+            <SubmitForm
+              key={rerun?.n ?? 0}
+              initialJcl={rerun?.jcl}
+              initialNote={rerun?.note}
+              onSubmitted={upsertJob}
+            />
+          )}
           {jobListContent}
           {page === "Jobs" && selectedJob && (
             <OutputViewer
@@ -233,7 +235,7 @@ function Dashboard({ page, setPage, environmentId, role }) {
       {page === "Chains" && <Chains />}
       {page === "Schedules" && <Scheduler />}
       {page === "Datasets" && (
-        <Datasets role={role} environmentId={environmentId} />
+        <Datasets environmentId={environmentId} />
       )}
     </>
   );

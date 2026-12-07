@@ -66,7 +66,15 @@ and membership in that organization ([environments.md](environments.md)).
 `viewer` reads. `operator` also submits and cancels jobs, manages schedules and
 chains, and deletes history. `admin` also changes roles and registers
 environments (and, later, notification targets). Every check is on the server;
-hiding buttons in the web app (NB-04) is only a convenience.
+hiding buttons in the web app (NB-04) is a convenience.
+
+The dashboard uses the role from `GET /api/orgs` for the organization of the
+selected environment. Viewers can browse jobs, spool output, history, chains,
+and schedules. Operators and admins also see job submission and cancellation,
+history re-run, chain creation and stopping, and schedule creation, pausing,
+resuming, and deletion. Dataset browsing follows the same operator-or-admin
+rule as the dataset API. A platform admin with no role in the selected
+organization sees the read-only controls for scoped operations.
 
 ### How they are stored
 
