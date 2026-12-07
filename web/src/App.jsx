@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import Login from "./components/Login.jsx";
-import { getCurrentUser, logout } from "./lib/api.js";
+import { getCurrentUser, listEnvironments, listOrganizations, logout } from "./lib/api.js";
+import { EnvironmentContext } from "./lib/environment.js";
+import Header from "./components/Header.jsx";
 import PageShell from "./components/PageShell.jsx";
 import JobList from "./components/JobList.jsx";
 import SubmitForm from "./components/SubmitForm.jsx";
@@ -61,7 +63,7 @@ export default function App() {
   if (!user) return <Login onLoggedIn={setUser} />;
 
   return (
-    <Dashboard
+    <SignedInDashboard
       user={user}
       onLogout={handleLogout}
       loggingOut={loggingOut}
@@ -70,16 +72,84 @@ export default function App() {
   );
 }
 
-function Dashboard({ user, onLogout, loggingOut, sessionError }) {
+function SignedInDashboard({ user, onLogout, loggingOut, sessionError }) {
+  const [page, setPage] = useState("Jobs");
+  const [selection, setSelection] = useState(null);
+  const [groups, setGroups] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadEnvironments() {
+      try {
+        const orgs = await listOrganizations();
+        const groups = await Promise.all(orgs.map(async (org) => {
+          const environments = await listEnvironments(org.id);
+          // The backend keeps legacy default-org history available before
+          // the default mainframe is configured.
+          if (org.id === "org_default" && environments.length === 0) {
+            environments.push({ id: "env_default", name: "default" });
+          }
+          return { ...org, environments };
+        }));
+        if (active) setGroups(groups.filter((org) => org.environments.length > 0));
+      } catch (err) {
+        if (active) setError(err.message);
+      }
+    }
+
+    loadEnvironments();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const firstGroup = groups?.find((org) => org.id === user.orgId) ?? groups?.[0];
+  const environmentId = selection ?? firstGroup?.environments[0].id;
+  const organization = groups?.find((org) => org.environments.some(({ id }) => id === environmentId));
+
+  return (
+    <div className="page-shell">
+      <Header
+        activePage={page}
+        onNavigate={(item) => { if (PAGES.includes(item)) setPage(item); }}
+        user={user}
+        onLogout={onLogout}
+        loggingOut={loggingOut}
+        environmentGroups={groups}
+        environmentId={environmentId}
+        onEnvironmentChange={setSelection}
+      />
+      {sessionError && (
+        <p className="submit-form__message submit-form__message--error" role="alert">{sessionError}</p>
+      )}
+      {environmentId ? (
+        <EnvironmentContext.Provider value={environmentId}>
+          <Dashboard
+            key={environmentId}
+            page={page}
+            setPage={setPage}
+            environmentId={environmentId}
+            role={organization.role}
+          />
+        </EnvironmentContext.Provider>
+      ) : (
+        <PageShell title={page}>
+          <p className="job-list__empty" role={error ? "alert" : "status"}>
+            {error ?? (groups ? "No environments available." : "Loading environments…")}
+          </p>
+        </PageShell>
+      )}
+    </div>
+  );
+}
+
+function Dashboard({ page, setPage, environmentId, role }) {
   const [jobs, setJobs] = useState(null);
   const [selectedJobId, setSelectedJobId] = useState(null);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
-  const [page, setPage] = useState("Jobs");
   const [rerun, setRerun] = useState(null);
-
-  function navigate(item) {
-    if (PAGES.includes(item)) setPage(item);
-  }
 
   function handleRerun(jcl, entry) {
     setRerun((prev) => ({
@@ -87,9 +157,14 @@ function Dashboard({ user, onLogout, loggingOut, sessionError }) {
       note: `Loaded the JCL from ${entry.name} (${entry.jobId}). Check it, then Submit.`,
       n: (prev?.n ?? 0) + 1,
     }));
-    setPage("Jobs");
-    window.scrollTo(0, 0);
   }
+
+  useEffect(() => {
+    if (rerun) {
+      setPage("Jobs");
+      window.scrollTo(0, 0);
+    }
+  }, [rerun, setPage]);
 
   function upsertJob(updated) {
     setJobs((prev) => {
@@ -101,6 +176,7 @@ function Dashboard({ user, onLogout, loggingOut, sessionError }) {
   }
 
   const mode = useJobStream({
+    environmentId,
     onJob: upsertJob,
     onDelete: ({ id }) => setJobs((prev) => prev && prev.filter((job) => job.id !== id)),
     onSnapshot: (list) => setJobs(list),
@@ -130,21 +206,10 @@ function Dashboard({ user, onLogout, loggingOut, sessionError }) {
   // Keep Jobs mounted so switching to History preserves the submit form.
   return (
     <>
-      {sessionError && (
-        <p className="submit-form__message submit-form__message--error" role="alert">
-          {sessionError}
-        </p>
-      )}
-
       <div hidden={page !== "Jobs"}>
         <PageShell
           title="Jobs"
           description="Jobs submitted to the mainframe, newest first."
-          activePage="Jobs"
-          onNavigate={navigate}
-          user={user}
-          onLogout={onLogout}
-          loggingOut={loggingOut}
         >
           <SubmitForm
             key={rerun?.n ?? 0}
@@ -153,7 +218,7 @@ function Dashboard({ user, onLogout, loggingOut, sessionError }) {
             onSubmitted={upsertJob}
           />
           {jobListContent}
-          {selectedJob && (
+          {page === "Jobs" && selectedJob && (
             <OutputViewer
               key={selectedJob.id}
               job={selectedJob}
@@ -164,26 +229,11 @@ function Dashboard({ user, onLogout, loggingOut, sessionError }) {
         </PageShell>
       </div>
 
-      {page === "History" && (
-        <History
-          onNavigate={navigate}
-          onRerun={handleRerun}
-          user={user}
-          onLogout={onLogout}
-          loggingOut={loggingOut}
-        />
-      )}
-
-      {page === "Chains" && (
-        <Chains onNavigate={navigate} user={user} onLogout={onLogout} loggingOut={loggingOut} />
-      )}
-
-      {page === "Schedules" && (
-        <Scheduler onNavigate={navigate} user={user} onLogout={onLogout} loggingOut={loggingOut} />
-      )}
-
+      {page === "History" && <History onRerun={handleRerun} />}
+      {page === "Chains" && <Chains />}
+      {page === "Schedules" && <Scheduler />}
       {page === "Datasets" && (
-        <Datasets onNavigate={navigate} user={user} onLogout={onLogout} loggingOut={loggingOut} />
+        <Datasets role={role} environmentId={environmentId} />
       )}
     </>
   );

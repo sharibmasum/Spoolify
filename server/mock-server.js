@@ -107,6 +107,7 @@ const mockEnvironmentStore = {
     return org;
   },
   getOrganization: (id) => mockOrgs.get(id) ?? null,
+  listOrganizations: () => [...mockOrgs.values()],
   listEnvironments: (orgId) => mockEnvironments.filter((env) => env.orgId === orgId),
   getEnvironment: (id) => mockEnvironments.find((env) => env.id === id) ?? null,
   async createEnvironment(orgId, { name, zosmfBaseUrl }) {

@@ -1,3 +1,4 @@
+import { useEnvironmentId } from "../lib/environment.js";
 import { useRef, useState } from "react";
 import JclEditor from "./JclEditor.jsx";
 import { startChain } from "../lib/api.js";
@@ -15,6 +16,7 @@ function jobName(jcl) {
 // Each step is submitted only if the one before it ends with CC 0004 or lower.
 //   onStarted(chain) – called with the new chain from POST /api/chains
 export default function ChainBuilder({ onStarted }) {
+  const environmentId = useEnvironmentId();
   // key gives each step a stable identity, so editors keep their state when steps move.
   const nextKey = useRef(1);
   const newStep = (jcl = JCL_TEMPLATES[0].jcl) => ({ key: nextKey.current++, jcl });
@@ -40,7 +42,7 @@ export default function ChainBuilder({ onStarted }) {
     setError(null);
 
     try {
-      const chain = await startChain(steps.map((step) => step.jcl));
+      const chain = await startChain(steps.map((step) => step.jcl), environmentId);
       onStarted(chain);
     } catch (err) {
       setError(err.message);

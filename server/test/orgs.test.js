@@ -138,6 +138,18 @@ describe("POST /api/orgs", () => {
   });
 });
 
+describe("GET /api/orgs", () => {
+  it("returns only visible organizations and the caller's role in each", async () => {
+    const { body: org } = await admin.post("/api/orgs").send({ name: "Discovery test" }).expect(201);
+    const { body: visible } = await member.get("/api/orgs").expect(200);
+    expect(visible.map(({ id }) => id)).toEqual([DEFAULT_ORG_ID]);
+    expect(visible[0].role).toBeDefined();
+    const { body: all } = await admin.get("/api/orgs").expect(200);
+    expect(all).toContainEqual({ ...org, role: null });
+    await request(base).get("/api/orgs").expect(401);
+  });
+});
+
 describe("GET /api/orgs/:id", () => {
   it("shows members their own organization and admins any", async () => {
     const { body: org } = await admin.post("/api/orgs").send({ name: "Beta" }).expect(201);

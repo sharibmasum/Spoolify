@@ -298,6 +298,7 @@ Full detail goes in [docs/api.md](api.md) as each ships; this is the shape of wh
 | Method + path | Purpose | Requires |
 |---|---|---|
 | `POST /api/orgs` / `GET /api/orgs/:id` | Create/read an organization | admin (platform) to create; org member or platform admin to read |
+| `GET /api/orgs` | List visible organizations with the caller's role in each | signed in |
 | `POST /api/orgs/:id/environments` | Register a z/OSMF environment | org admin |
 | `GET /api/orgs/:id/environments` | List an organization's environments (§9.2 shape, never credentials) | org member |
 | `POST /api/orgs/:id/invites` | Invite a user with a role | org admin |

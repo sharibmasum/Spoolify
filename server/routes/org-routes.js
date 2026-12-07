@@ -113,6 +113,17 @@ export function createOrgRouter(store, { currentUser }) {
     return org;
   }
 
+  router.get(
+    "/api/orgs",
+    route((req, res) => {
+      const user = requireUser(req);
+      const organizations = user.platformAdmin
+        ? store.listOrganizations()
+        : Object.keys(user.roles).map((id) => store.getOrganization(id)).filter(Boolean);
+      res.json(organizations.map((org) => ({ ...org, role: user.roles[org.id] ?? null })));
+    })
+  );
+
   router.post(
     "/api/orgs",
     route((req, res) => {

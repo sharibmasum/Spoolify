@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import OutputViewer from "../components/OutputViewer.jsx";
 import PageShell from "../components/PageShell.jsx";
-import { listDatasetMembers, listDatasets, listEnvironments } from "../lib/api.js";
+import { listDatasetMembers, listDatasets } from "../lib/api.js";
 import "./datasets.css";
 
-export default function Datasets({ user, ...shellProps }) {
+export default function Datasets({ role, environmentId }) {
   return (
-    <PageShell title="Datasets" activePage="Datasets" user={user} {...shellProps}>
-      {user.role === "operator" || user.role === "admin" ? (
-        <EnvironmentBrowser key={user.orgId} orgId={user.orgId} />
+    <PageShell title="Datasets">
+      {role === "operator" || role === "admin" ? (
+        <DatasetList environmentId={environmentId} />
       ) : (
         <p className="job-list__empty">Browsing datasets requires an operator or admin role.</p>
       )}
@@ -43,25 +43,6 @@ function ListMessage({ items, error, label }) {
     <p className="job-list__empty" role={error ? "alert" : "status"}>
       {error || (items === null ? `Loading ${label}…` : `No ${label} available.`)}
     </p>
-  );
-}
-
-function EnvironmentBrowser({ orgId }) {
-  const result = useList(listEnvironments, orgId);
-  const [selectedEnvironment, setSelectedEnvironment] = useState(null);
-  if (!result.items?.length) return <ListMessage {...result} label="environments" />;
-  const environmentId = selectedEnvironment ?? result.items[0].id;
-
-  return (
-    <>
-      <label className="dataset-browser__environment">
-        Environment
-        <select className="select" value={environmentId} onChange={(e) => setSelectedEnvironment(e.target.value)}>
-          {result.items.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-        </select>
-      </label>
-      <DatasetList key={environmentId} environmentId={environmentId} />
-    </>
   );
 }
 

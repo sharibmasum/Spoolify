@@ -1,6 +1,7 @@
 /* Header */
 .app-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-6);
   padding: var(--space-3) var(--space-6);
@@ -45,6 +46,16 @@
   margin-inline-start: auto;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
+}
+
+.app-header__environment {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.app-header__environment .select {
+  max-width: 12rem;
 }
 
 .app-header__link {

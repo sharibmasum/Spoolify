@@ -1,3 +1,4 @@
+import { useEnvironmentId } from "../lib/environment.js";
 import { useEffect, useState } from "react";
 import OutputViewer from "./OutputViewer.jsx";
 import { cancelChain, getChain } from "../lib/api.js";
@@ -50,6 +51,7 @@ function stepTone(step) {
 //   chain    – the chain as last loaded (from the list or POST /api/chains)
 //   onChange – called with each newer copy, so the page's list stays in step
 export default function ChainView({ chain, onChange }) {
+  const environmentId = useEnvironmentId();
   const [error, setError] = useState(null);
   const [canceling, setCanceling] = useState(false);
   const [selectedStep, setSelectedStep] = useState(null);
@@ -63,7 +65,7 @@ export default function ChainView({ chain, onChange }) {
 
     async function refresh() {
       try {
-        const latest = await getChain(chain.id);
+        const latest = await getChain(chain.id, environmentId);
         if (cancelled) return;
         setError(null);
         onChange(latest);
@@ -77,14 +79,14 @@ export default function ChainView({ chain, onChange }) {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [chain.id, live]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [environmentId, chain.id, live]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleCancel() {
     if (!window.confirm("Stop this chain? The job that is running now keeps running.")) return;
     setCanceling(true);
     setError(null);
     try {
-      onChange(await cancelChain(chain.id));
+      onChange(await cancelChain(chain.id, environmentId));
     } catch (err) {
       setError(err.message);
     } finally {
