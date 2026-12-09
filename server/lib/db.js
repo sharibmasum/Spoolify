@@ -189,6 +189,30 @@ export const MIGRATIONS = [
    CREATE INDEX schedules_environment ON schedules (environment_id);
    CREATE INDEX chains_environment ON chains (environment_id);
    CREATE INDEX job_history_environment ON job_history (environment_id, archived_at);`,
+
+  // 9: notification targets (SPOOL-42, FR-21, PRD §9.4). scope 'org' targets are
+  // the organization's, seen by its admins; scope 'user' targets are created_by's
+  // own. target is the email address or webhook URL, AES-256-GCM encrypted like
+  // environment credentials (webhook URLs carry their secret, NFR-06), and
+  // target_hint is the part the API shows. events is a JSON array of event types.
+  // The last_* columns hold the latest delivery result, so a failed delivery is
+  // visible to whoever can see the target (NFR-05); null until the first one.
+  `CREATE TABLE notification_targets (
+     id TEXT PRIMARY KEY,
+     org_id TEXT NOT NULL REFERENCES organizations (id),
+     scope TEXT NOT NULL CHECK (scope IN ('org', 'user')),
+     kind TEXT NOT NULL CHECK (kind IN ('email', 'webhook')),
+     target TEXT NOT NULL,
+     target_hint TEXT NOT NULL,
+     events TEXT NOT NULL,
+     created_by TEXT NOT NULL REFERENCES users (username),
+     created_at TEXT NOT NULL,
+     last_status TEXT CHECK (last_status IN ('delivered', 'failed')),
+     last_attempts INTEGER,
+     last_error TEXT,
+     last_delivery_at TEXT
+   );
+   CREATE INDEX notification_targets_org ON notification_targets (org_id, scope);`,
 ];
 
 db.transaction(() => {
@@ -597,4 +621,55 @@ export function recordEnvironmentCheck(id, status) {
      WHERE id = @id`
   ).run({ id, status, now: now() });
   return getEnvironment(id);
+}
+
+// ---- Notification targets (SPOOL-42). Rows are returned as stored;
+// notification-targets.js shapes them for the API and owns the target column.
+
+// fields: id, orgId, scope, kind, target (already encrypted), targetHint, events (array), createdBy.
+export function insertNotificationTarget(fields) {
+  db.prepare(
+    `INSERT INTO notification_targets
+       (id, org_id, scope, kind, target, target_hint, events, created_by, created_at)
+     VALUES (@id, @orgId, @scope, @kind, @target, @targetHint, @events, @createdBy, @createdAt)`
+  ).run({ ...fields, events: JSON.stringify(fields.events), createdAt: now() });
+  return getNotificationTarget(fields.id);
+}
+
+export function getNotificationTarget(id) {
+  return db.prepare("SELECT * FROM notification_targets WHERE id = ?").get(id) ?? null;
+}
+
+// The targets one user may see in one organization: their own user-scoped ones,
+// plus the organization's when includeOrg is true (admins). Oldest first.
+export function listNotificationTargets(orgId, username, includeOrg) {
+  return db
+    .prepare(
+      `SELECT * FROM notification_targets
+       WHERE org_id = @orgId
+         AND ((scope = 'user' AND created_by = @username) OR (scope = 'org' AND @includeOrg = 1))
+       ORDER BY created_at, rowid`
+    )
+    .all({ orgId, username, includeOrg: includeOrg ? 1 : 0 });
+}
+
+// Every target in the organization subscribed to the event type, of either scope.
+export function listNotificationTargetsForEvent(orgId, eventType) {
+  return db
+    .prepare(
+      `SELECT * FROM notification_targets
+       WHERE org_id = ? AND EXISTS (SELECT 1 FROM json_each(events) WHERE value = ?)
+       ORDER BY created_at, rowid`
+    )
+    .all(orgId, eventType);
+}
+
+// Saves a delivery result from sendWebhook/sendEmail: { status, attempts, lastError }.
+export function recordNotificationDelivery(id, { status, attempts, lastError = null }) {
+  db.prepare(
+    `UPDATE notification_targets
+     SET last_status = ?, last_attempts = ?, last_error = ?, last_delivery_at = ?
+     WHERE id = ?`
+  ).run(status, attempts, status === "failed" ? lastError : null, now(), id);
+  return getNotificationTarget(id);
 }

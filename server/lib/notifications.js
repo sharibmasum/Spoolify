@@ -29,6 +29,9 @@ const EVENT_LABELS = {
   "schedule.failed": "Schedule failed",
 };
 
+// Every event type a notification target can subscribe to (SPOOL-42).
+export const EVENT_TYPES = Object.keys(EVENT_LABELS);
+
 // A one-line summary a person can read in a chat channel or an email subject.
 export function formatMessage(event) {
   const label = EVENT_LABELS[event.type] ?? event.type;
