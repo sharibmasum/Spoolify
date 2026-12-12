@@ -35,7 +35,7 @@ describe("OutputViewer", () => {
     getSpoolFile.mockResolvedValue({ ...file, content });
 
     const { container } = render(
-      <EnvironmentContext.Provider value="env_test">
+      <EnvironmentContext.Provider value={{ environmentId: "env_test", role: "operator" }}>
         <OutputViewer job={job} onJobUpdate={vi.fn()} onClose={vi.fn()} />
       </EnvironmentContext.Provider>
     );

@@ -1,4 +1,4 @@
-import { useEnvironmentId } from "../lib/environment.js";
+import { useCanOperate, useEnvironmentId } from "../lib/environment.js";
 import { useEffect, useState } from "react";
 import StatusBadge from "./StatusBadge.jsx";
 import { cancelJob, getDatasetMember, getJob, getSpoolFile, listSpoolFiles } from "../lib/api.js";
@@ -20,6 +20,7 @@ export default function OutputViewer({ job, member, onJobUpdate, onClose }) {
 }
 
 function JobOutput({ job, onJobUpdate, onClose }) {
+  const canOperate = useCanOperate();
   const environmentId = useEnvironmentId();
   const finished = job.status === "OUTPUT";
   const [files, setFiles] = useState(null); // null = not loaded yet
@@ -169,7 +170,7 @@ function JobOutput({ job, onJobUpdate, onClose }) {
     );
   }
 
-  const cancelButton = !finished && !gone && (
+  const cancelButton = canOperate && !finished && !gone && (
     <button
       type="button"
       className="button button--secondary"

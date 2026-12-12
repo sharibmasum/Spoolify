@@ -1,4 +1,4 @@
-import { useEnvironmentId } from "../lib/environment.js";
+import { useCanOperate, useEnvironmentId } from "../lib/environment.js";
 import { useCallback, useEffect, useState } from "react";
 import PageShell from "../components/PageShell.jsx";
 import JclEditor from "../components/JclEditor.jsx";
@@ -280,6 +280,7 @@ function FireHistory({ scheduleId, lastRunAt }) {
 }
 
 function ScheduleRow({ schedule, busy, expanded, onToggleExpand, onToggleEnabled, onDelete }) {
+  const canOperate = useCanOperate();
   const state = scheduleState(schedule);
   // A finished one-off can't be resumed (the server answers 409).
   const canResume = !(schedule.runAt && !schedule.enabled && schedule.lastRunAt);
@@ -310,7 +311,7 @@ function ScheduleRow({ schedule, busy, expanded, onToggleExpand, onToggleEnabled
         >
           {expanded ? "Hide" : "Details"}
         </button>
-        {canResume && (
+        {canOperate && canResume && (
           <button
             type="button"
             className="button button--secondary"
@@ -321,15 +322,17 @@ function ScheduleRow({ schedule, busy, expanded, onToggleExpand, onToggleEnabled
             {schedule.enabled ? "Pause" : "Resume"}
           </button>
         )}
-        <button
-          type="button"
-          className="button button--secondary"
-          disabled={busy}
-          onClick={onDelete}
-          aria-label={`Delete ${schedule.name}`}
-        >
-          Delete
-        </button>
+        {canOperate && (
+          <button
+            type="button"
+            className="button button--secondary"
+            disabled={busy}
+            onClick={onDelete}
+            aria-label={`Delete ${schedule.name}`}
+          >
+            Delete
+          </button>
+        )}
       </span>
 
       {expanded && (
@@ -348,6 +351,7 @@ function ScheduleRow({ schedule, busy, expanded, onToggleExpand, onToggleEnabled
 // Create, view, pause/resume and delete schedules (SPOOL-13) through
 // /api/schedules.
 export default function Scheduler() {
+  const canOperate = useCanOperate();
   const environmentId = useEnvironmentId();
   const [schedules, setSchedules] = useState(null); // null = loading
   const [loadError, setLoadError] = useState(null);
@@ -420,7 +424,7 @@ export default function Scheduler() {
   } else if (!schedules) {
     content = <div className="job-list__empty">Loading schedules…</div>;
   } else if (schedules.length === 0) {
-    content = <div className="job-list__empty">No schedules yet. Create one above.</div>;
+    content = <div className="job-list__empty">{canOperate ? "No schedules yet. Create one above." : "No schedules yet."}</div>;
   } else {
     content = (
       <div className="job-list schedule-list">
@@ -452,7 +456,7 @@ export default function Scheduler() {
       title="Schedules"
       description="Run saved JCL once at a set time, or repeatedly on a cron timetable."
     >
-      <ScheduleForm onCreated={refresh} />
+      {canOperate && <ScheduleForm onCreated={refresh} />}
 
       <div className="schedule-list__bar">
         <h2 className="schedule-list__heading">Your schedules</h2>

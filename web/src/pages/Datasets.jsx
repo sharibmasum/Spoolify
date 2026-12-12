@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import OutputViewer from "../components/OutputViewer.jsx";
 import PageShell from "../components/PageShell.jsx";
 import { listDatasetMembers, listDatasets } from "../lib/api.js";
+import { useCanOperate } from "../lib/environment.js";
 import "./datasets.css";
 
-export default function Datasets({ role, environmentId }) {
+export default function Datasets({ environmentId }) {
+  const canOperate = useCanOperate();
   return (
     <PageShell title="Datasets">
-      {role === "operator" || role === "admin" ? (
+      {canOperate ? (
         <DatasetList environmentId={environmentId} />
       ) : (
         <p className="job-list__empty">Browsing datasets requires an operator or admin role.</p>

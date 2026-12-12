@@ -1,4 +1,4 @@
-import { useEnvironmentId } from "../lib/environment.js";
+import { useCanOperate, useEnvironmentId } from "../lib/environment.js";
 import { useEffect, useState } from "react";
 import PageShell from "../components/PageShell.jsx";
 import FilterBar, { EMPTY_FILTERS } from "../components/FilterBar.jsx";
@@ -28,6 +28,7 @@ function formatTime(iso) {
 // filtering happens on the server, because history can get long.
 //   onRerun(jcl, entry)   – load a job's original JCL into the submit form
 export default function History({ onRerun }) {
+  const canOperate = useCanOperate();
   const environmentId = useEnvironmentId();
   const [filters, setFilters] = useState(EMPTY_HISTORY_FILTERS);
   const [rows, setRows] = useState(null); // null = loading
@@ -137,21 +138,23 @@ export default function History({ onRerun }) {
               </span>
               <span className="job-list__cell history-list__cell--time">{formatTime(row.submittedAt)}</span>
               <span className="job-list__cell history-list__cell--time">{formatTime(row.finishedAt)}</span>
-              <span className="job-list__cell history-list__cell--actions">
-                <button
-                  type="button"
-                  className="button button--secondary history-list__rerun"
-                  disabled={rerunningId !== null}
-                  aria-label={`Re-run ${row.name} (${row.jobId})`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleRerun(row);
-                  }}
-                  onKeyDown={(e) => e.stopPropagation()}
-                >
-                  {rerunningId === row.historyId ? "Loading…" : "Re-run"}
-                </button>
-              </span>
+              {canOperate && (
+                <span className="job-list__cell history-list__cell--actions">
+                  <button
+                    type="button"
+                    className="button button--secondary history-list__rerun"
+                    disabled={rerunningId !== null}
+                    aria-label={`Re-run ${row.name} (${row.jobId})`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRerun(row);
+                    }}
+                    onKeyDown={(e) => e.stopPropagation()}
+                  >
+                    {rerunningId === row.historyId ? "Loading…" : "Re-run"}
+                  </button>
+                </span>
+              )}
             </div>
           ))}
         </div>
@@ -187,7 +190,9 @@ export default function History({ onRerun }) {
   return (
     <PageShell
       title="History"
-      description="Past jobs, newest first. Click a job to see its output, or re-run it."
+      description={canOperate
+        ? "Past jobs, newest first. Click a job to see its output, or re-run it."
+        : "Past jobs, newest first. Click a job to see its output."}
     >
       <FilterBar filters={filters} onChange={setFilters}>
         <label className="filter-bar__field">

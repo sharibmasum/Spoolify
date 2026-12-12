@@ -1,4 +1,4 @@
-import { useEnvironmentId } from "../lib/environment.js";
+import { useCanOperate, useEnvironmentId } from "../lib/environment.js";
 import { useEffect, useState } from "react";
 import PageShell from "../components/PageShell.jsx";
 import ChainBuilder from "../components/ChainBuilder.jsx";
@@ -12,6 +12,7 @@ const RECENT_COUNT = 5;
 // Job chains (SPOOL-15): build a chain of JCL steps and watch each chain run
 // as a left-to-right flow. Each ChainView refreshes itself while it runs.
 export default function Chains() {
+  const canOperate = useCanOperate();
   const environmentId = useEnvironmentId();
   const [chains, setChains] = useState(null); // null = loading
   const [error, setError] = useState(null);
@@ -55,7 +56,7 @@ export default function Chains() {
   } else if (!chains) {
     content = <div className="job-list__empty">Loading chains…</div>;
   } else if (chains.length === 0) {
-    content = <div className="job-list__empty">No chains yet. Build one above.</div>;
+    content = <div className="job-list__empty">{canOperate ? "No chains yet. Build one above." : "No chains yet."}</div>;
   } else {
     const visible = showAll ? chains : chains.slice(0, RECENT_COUNT);
     content = (
@@ -77,7 +78,7 @@ export default function Chains() {
       title="Chains"
       description="Run JCL steps one after another, stopping at the first step that fails."
     >
-      <ChainBuilder onStarted={upsertChain} />
+      {canOperate && <ChainBuilder onStarted={upsertChain} />}
       <div className="chains-list">
         <h2 className="chains-list__heading">Chains</h2>
         {content}
