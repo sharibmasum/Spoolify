@@ -1181,6 +1181,76 @@ mock server uses a built-in mock LLM, so it works with no setup.
 
 Never includes the API key (NFR-06).
 
+## 29. Explain a job
+
+`POST /api/jobs/:id/explain` (FR-23). No body. Needs the `operator` role in the
+job's environment's organization, like submitting a job. On the mock, no login
+is needed.
+
+Sends the finished job's return code and its `JESMSGLG`, `JESJCL` and
+`JESYSMSG` spool files to the configured LLM, with a fixed prompt that only
+allows answers grounded in that text ([ai-assist.md](ai-assist.md)). Nothing is
+stored, and the job is not changed.
+
+Response: `200 OK` (PRD §9.6):
+
+```json
+{
+  "jobId": "PAYROLL-JOB00042",
+  "summary": "STEP1 ended with ABEND S0C7 (a data exception)...",
+  "suggestedJcl": null,
+  "model": "anthropic/claude-opus-5-5",
+  "generatedAt": "2026-12-04T15:00:00.000Z"
+}
+```
+
+- `summary`: the explanation, in plain text. The UI must show it as
+  AI-generated.
+- `suggestedJcl`: always `null` here. "Suggest a fix" (RA-05) fills it.
+- `model`: as in section 28.
+
+Errors:
+
+- `401`, `403`: not logged in, or not an operator.
+- `404`: the job doesn't exist in this environment.
+- `409`: the job hasn't finished yet.
+- `503` with `{ "error": "No AI suggestion available." }`: AI assist is off,
+  or the model failed, timed out, declined or gave an empty or cut-off answer.
+  Show that message rather than a blank (NFR-04).
+
+## 30. Suggest a fix for a job
+
+`POST /api/jobs/:id/suggest-fix` (FR-24). No body. Same access as section 29:
+the `operator` role on the real server, no login on the mock.
+
+Like section 29, plus the JCL the job was submitted with (from job history), so
+the model can draft corrected JCL ([ai-assist.md](ai-assist.md)). Nothing is
+stored, applied or submitted: the client shows the suggestion, and a person
+decides whether to submit it with `POST /api/jobs`.
+
+Response: `200 OK`, the same shape as section 29:
+
+```json
+{
+  "jobId": "PAYROLL-JOB00042",
+  "summary": "IEF212I shows PAY.INPUT wasn't found by STEP1...",
+  "suggestedJcl": "//PAYROLL JOB (ACCT)\n//STEP1 EXEC PGM=PAYCALC\n...",
+  "model": "anthropic/claude-opus-5-5",
+  "generatedAt": "2026-12-05T15:00:00.000Z"
+}
+```
+
+- `suggestedJcl`: the complete corrected JCL, ending in a newline, or `null`
+  when the model can't ground a fix in the job's output (`summary` then says
+  why). JCL with no JOB statement, or identical to the submitted JCL, is
+  returned as `null`.
+- The UI must show the answer as AI-generated and never submit it without the
+  user's own click.
+
+Errors: as in section 29, plus `409` when Spoolify doesn't have the JCL the job
+was submitted with (a job submitted by another tool, or a mock seed job).
+
+
 ## Notification targets
 
 Since SPOOL-42 (FR-21, PRD §9.4), a notification target says where an event's

@@ -384,6 +384,18 @@ export function deleteHistory(id, source, environmentId) {
   return deleteOne.run(id, source, environmentId).changes > 0;
 }
 
+// The JCL a job was submitted with, from its newest history row in this
+// environment, or null if Spoolify didn't submit it. Used by "Suggest a fix"
+// (RA-05), which needs the JCL as written, not JES's numbered JESJCL copy.
+export function getSubmittedJcl(apiId, source, environmentId) {
+  const row = db
+    .prepare(
+      "SELECT jcl FROM job_history WHERE api_id = ? AND source = ? AND environment_id = ? ORDER BY id DESC LIMIT 1"
+    )
+    .get(apiId, source, environmentId);
+  return row?.jcl ?? null;
+}
+
 export function listHistoryForSchedule(scheduleId, source) {
   return db
     .prepare("SELECT * FROM job_history WHERE schedule_id = ? AND source = ? ORDER BY submitted_at DESC, id DESC")

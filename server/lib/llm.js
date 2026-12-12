@@ -72,7 +72,7 @@ export function createLlm({ env = process.env, configPath = CONFIG_PATH, useMock
   const modelName = provider === "mock" ? "mock" : `${provider}/${config.model}`;
   const client = provider === "anthropic" && apiKey ? new Anthropic({ apiKey }) : null;
 
-  async function callAnthropic({ system, prompt }) {
+  async function callAnthropic({ system, prompt, schema }) {
     let response;
     try {
       response = await client.beta.messages.create(
@@ -81,7 +81,7 @@ export function createLlm({ env = process.env, configPath = CONFIG_PATH, useMock
           max_tokens: config.maxTokens,
           system,
           messages: [{ role: "user", content: prompt }],
-          output_config: { effort: config.effort },
+          output_config: { effort: config.effort, ...(schema && { format: { type: "json_schema", schema } }) },
           ...(config.fallbacks && { betas: ["server-side-fallback-2026-07-01"], fallbacks: config.fallbacks }),
         },
         { timeout: config.timeoutMs, maxRetries: 1 }
@@ -110,11 +110,28 @@ export function createLlm({ env = process.env, configPath = CONFIG_PATH, useMock
 
     // Sends one prompt with a fixed system prompt. Resolves to
     // { text, model, generatedAt }, or rejects with LlmUnavailableError.
-    async complete({ system, prompt }) {
+    //
+    // With schema (a JSON schema), the model must answer with matching JSON,
+    // which is parsed into data: { text, data, model, generatedAt }. The mock
+    // provider can't write JSON for an unknown schema, so the caller passes
+    // mock(prompt), which returns the data the mock answers with.
+    async complete({ system, prompt, schema, mock }) {
       if (!enabled) throw new LlmUnavailableError("not_configured");
-      const text = provider === "mock" ? mockAnswer(prompt) : await callAnthropic({ system, prompt });
+      let text;
+      if (provider !== "mock") text = await callAnthropic({ system, prompt, schema });
+      else if (schema) text = JSON.stringify(mock(prompt));
+      else text = mockAnswer(prompt);
       if (!text.trim()) throw new LlmUnavailableError("empty");
-      return { text, model: modelName, generatedAt: new Date().toISOString() };
+
+      const answer = { text, model: modelName, generatedAt: new Date().toISOString() };
+      if (schema) {
+        try {
+          answer.data = JSON.parse(text);
+        } catch {
+          throw new LlmUnavailableError("invalid_json");
+        }
+      }
+      return answer;
     },
   };
 }
@@ -122,6 +139,7 @@ export function createLlm({ env = process.env, configPath = CONFIG_PATH, useMock
 // The mock provider's answer: clearly fake, and built only from the prompt it
 // was given, so nothing in it can look like real mainframe advice.
 function mockAnswer(prompt) {
-  const firstLine = prompt.split("\n").find((line) => line.trim()) ?? "";
+  // The first line with words in it, skipping <tag> lines that wrap the data.
+  const firstLine = prompt.split("\n").find((line) => line.trim() && !/^\s*<[^>]+>\s*$/.test(line)) ?? "";
   return `Mock AI response (no LLM is configured). It received a ${prompt.length}-character prompt starting: "${firstLine.slice(0, 80)}"`;
 }

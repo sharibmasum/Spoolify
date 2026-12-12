@@ -5,7 +5,8 @@ import { submitJob } from "../lib/api.js";
 import { JCL_TEMPLATES } from "../lib/jclTemplates.js";
 
 // initialJcl / initialNote: optional starting JCL and a note to show with
-// it (used by History's "Re-run"). Give the form a new `key` to load new ones.
+// it (used by History's "Re-run" and AI "Suggest a fix"). Give the form a new
+// `key` to load new ones. Loading JCL never submits it: only Submit does.
 export default function SubmitForm({ onSubmitted, initialJcl, initialNote }) {
   const environmentId = useEnvironmentId();
   const [jcl, setJcl] = useState(initialJcl ?? JCL_TEMPLATES[0].jcl);

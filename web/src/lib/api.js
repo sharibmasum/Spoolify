@@ -160,3 +160,20 @@ export function getChain(id, environmentId) {
 export function cancelChain(id, environmentId) {
   return request(environmentPath(`${chainPath(id)}/cancel`, environmentId), { method: "POST" });
 }
+
+// AI assist (docs/ai-assist.md): { enabled, provider, model }.
+export function getAiStatus() {
+  return request("/api/ai/status");
+}
+
+// "Explain this job" (FR-23): { jobId, summary, suggestedJcl, model, generatedAt }.
+// A 503 means the model gave no usable answer.
+export function explainJob(id, environmentId) {
+  return request(environmentPath(`${jobPath(id)}/explain`, environmentId), { method: "POST" });
+}
+
+// "Suggest a fix" (FR-24): the same shape, with suggestedJcl as complete JCL
+// to review, or null. Never submits anything.
+export function suggestFix(id, environmentId) {
+  return request(environmentPath(`${jobPath(id)}/suggest-fix`, environmentId), { method: "POST" });
+}

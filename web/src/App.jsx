@@ -166,6 +166,18 @@ function Dashboard({ page, setPage, environmentId }) {
     }
   }, [rerun, setPage]);
 
+  // "Suggest a fix" (RA-05): loads the AI's JCL into the submit form, like a
+  // re-run (the effect above switches to Jobs), and closes the viewer. Only
+  // the person's own Submit click runs it.
+  function handleOpenSuggestion(jcl, job) {
+    setRerun((prev) => ({
+      jcl,
+      note: `Loaded an AI-suggested fix for ${job.name} (${job.jobId}). It is AI-generated: review every line, then Submit only if it's right.`,
+      n: (prev?.n ?? 0) + 1,
+    }));
+    setSelectedJobId(null);
+  }
+
   function upsertJob(updated) {
     setJobs((prev) => {
       const list = prev ?? [];
@@ -226,12 +238,13 @@ function Dashboard({ page, setPage, environmentId }) {
               job={selectedJob}
               onJobUpdate={upsertJob}
               onClose={() => setSelectedJobId(null)}
+              onOpenJcl={handleOpenSuggestion}
             />
           )}
         </PageShell>
       </div>
 
-      {page === "History" && <History onRerun={handleRerun} />}
+      {page === "History" && <History onRerun={handleRerun} onOpenSuggestion={handleOpenSuggestion} />}
       {page === "Chains" && <Chains />}
       {page === "Schedules" && <Scheduler />}
       {page === "Datasets" && (
