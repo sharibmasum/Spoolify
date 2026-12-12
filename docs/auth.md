@@ -45,15 +45,17 @@ routes, and `403` when the user's role is too low:
 | Change a user's role | `PATCH /api/users/:username` | admin |
 | Register an environment | `POST /api/orgs/:id/environments` | admin of that org |
 | Create an organization | `POST /api/orgs` | platform admin |
+| Create a notification target | `POST /api/notifications` | operator for `scope: "user"`, admin for `scope: "org"` |
+| List notification targets | `GET /api/notifications` | operator |
 | Read an organization or its environments | `GET /api/orgs/:id`, `GET /api/orgs/:id/environments` | member of that org |
 | Get the signed-in user | `GET /api/me` | login |
 
 "operator" means operator or admin, in the organization of the environment
 the request acts in (SPOOL-40, see below). A platform admin passes every
 organization route's role check, but not the job, schedule, chain and history
-checks, which use their role like anyone else's. Notification targets (MF-03)
-don't exist yet; they should use `requireRole("admin")` or the org router's
-`orgWithRole`.
+checks, which use their role like anyone else's. Notification target routes
+(SPOOL-42) check the role in the user's active organization, and a platform
+admin counts as an admin there.
 
 Reading jobs, spool files, history, schedules, and chains, and connecting to
 the job stream do not require a Spoolify session for the default
@@ -113,7 +115,8 @@ organization with `seed-user`. Nothing removes a membership yet.
 
 - `server/lib/auth.js`: `ROLES`, `hasRole(role, minRole)`, and
   `requireRole(minRole)` (role in the user's active organization; no route
-  uses it since SPOOL-40, it is kept for MF-03's organization-wide routes).
+  uses it since SPOOL-40; the notification routes check `hasRole` themselves
+  because a platform admin counts as an admin there).
   `currentUser(req)` returns
   `{ username, orgId, platformAdmin, role, roles }` (`roles` maps each
   organization onto the user's role there), read from the database on every

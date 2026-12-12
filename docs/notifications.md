@@ -2,15 +2,25 @@
 
 How Spoolify tells people about job, chain and schedule events without an open browser tab (PRD §6 FR-21, §7 NFR-05).
 
-Built so far, in `server/lib/notifications.js`: **webhook delivery** (MF-04, SPOOL-43) and **email delivery** (MF-05, SPOOL-44), both with the same retry/backoff.
-Still to come, each in its own ticket:
+Built so far:
 
-| Piece | Ticket | Adds |
-|---|---|---|
-| Notification targets | MF-03 (SPOOL-42) | `POST`/`GET /api/notifications`, saved targets scoped to an org, and a record of failed deliveries an admin can see |
-| Event wiring | MF-06 (SPOOL-45) | Firing events from the scheduler and chain engine into delivery |
+- **Webhook delivery** (MF-04, SPOOL-43) and **email delivery** (MF-05, SPOOL-44), both with the same retry/backoff, in `server/lib/notifications.js`.
+- **Notification targets** (MF-03, SPOOL-42): `POST`/`GET /api/notifications`, saved per organization or per user, each with its latest delivery result. See [Targets](#targets) and [api.md](api.md) §§31–32.
+
+Still to come: **event wiring** (MF-06, SPOOL-45), firing events from the scheduler and chain engine into delivery.
 
 Until MF-06 lands nothing in the running server sends notifications. `npm run notify:test` (below) is the way to try delivery today.
+
+## Targets
+
+A target is where notifications go: one email address or webhook URL, subscribed to one or more event types. They are stored in the `notification_targets` table (migration 9) by `server/lib/notification-targets.js`, and the routes are in `server/routes/notification-routes.js`.
+
+- **`scope: "org"`**: the organization's target. Only its admins create and see it.
+- **`scope: "user"`**: one user's own target. Any operator or admin can create one for themselves, and only they see it.
+- **The address or URL is encrypted** with `SPOOLIFY_SECRET_KEY`, like environment credentials, because webhook URLs carry their secret. The API shows a webhook only as `https://host/…`.
+- **Failures are visible.** Each target keeps its latest delivery result (`lastDelivery` in the API). `recordDelivery(targetId, result)` saves what `sendWebhook`/`sendEmail` resolved to, so a failed delivery shows up for whoever can see the target: the organization's admins for an org target.
+
+For MF-06, `targetsForEvent(orgId, eventType)` returns every target in the organization subscribed to that event, with the real, decrypted address or URL, ready to pass to `sendWebhook`/`sendEmail`. It is for the server only; never send its result to a client.
 
 ## Event types
 
@@ -70,7 +80,7 @@ For Gmail, use an [app password](https://support.google.com/accounts/answer/1858
 
 ### When email is not set up
 
-`sendEmail` fails at once, with no retries, when `SMTP_URL` is unset or blank (`email is not set up: set SMTP_URL in server/.env`) or not an `smtp://`/`smtps://` URL. It resolves to `{ status: "failed", attempts: 0, lastError }` and logs `Notification <type> to <target>: not sent (<reason>)`, so an email target never fails silently. Showing that to an admin in the app comes with MF-03.
+`sendEmail` fails at once, with no retries, when `SMTP_URL` is unset or blank (`email is not set up: set SMTP_URL in server/.env`) or not an `smtp://`/`smtps://` URL. It resolves to `{ status: "failed", attempts: 0, lastError }` and logs `Notification <type> to <target>: not sent (<reason>)`, so an email target never fails silently. `recordDelivery` saves it on the target, where an admin can see it (see [Targets](#targets)).
 
 ## Retry and backoff (NFR-05)
 
@@ -85,7 +95,7 @@ Webhooks and email follow the same rules.
 
 - A webhook attempt fails on a network error, no reply within **10 s**, or any non-`2xx` status, `4xx` included (someone may fix a broken webhook between tries).
 - An email attempt fails on a network error, no reply from the mail server within **10 s**, a refused login, or any rejection (temporary `4xx` or permanent `5xx`).
-- After attempt 4 fails, the delivery is **failed**. `sendWebhook` and `sendEmail` resolve to `{ status: "failed", attempts: 4, lastError }` and the server log says `Notification <type> to <target>: failed after 4 attempts (<reason>)`. Saving that result so an admin can see it in the app comes with MF-03, which owns the targets table.
+- After attempt 4 fails, the delivery is **failed**. `sendWebhook` and `sendEmail` resolve to `{ status: "failed", attempts: 4, lastError }` and the server log says `Notification <type> to <target>: failed after 4 attempts (<reason>)`. `recordDelivery` saves that result on the target, so an admin can see it (see [Targets](#targets)).
 - Each failed attempt before the last logs one `attempt N failed (<reason>), retrying` line.
 - The worst case, from event to "failed", is about 3 min (4 × 10 s timeouts plus 2 min 35 s of waits).
 

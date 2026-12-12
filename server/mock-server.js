@@ -8,6 +8,8 @@ import { createEnvironmentScope } from "./lib/environment-scope.js";
 import { EnvironmentError } from "./lib/environments.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
 import { createChainRunner } from "./lib/jobChains.js";
+import { newTargetId, targetHint } from "./lib/notification-targets.js";
+import { createNotificationRouter } from "./routes/notification-routes.js";
 import { createOrgRouter } from "./routes/org-routes.js";
 import { createScheduleRouter } from "./routes/schedule-routes.js";
 import { createUserRouter } from "./routes/user-routes.js";
@@ -127,6 +129,36 @@ const mockEnvironmentStore = {
   },
 };
 app.use(createOrgRouter(mockEnvironmentStore, { currentUser: mockUser }));
+
+// Notification targets (SPOOL-42), kept in memory with the same rules and shapes
+// as the real server. The mock never sends notifications, so lastDelivery stays null.
+const mockTargets = [];
+app.use(
+  createNotificationRouter(
+    {
+      createTarget({ orgId, scope, kind, target, events, createdBy }) {
+        const created = {
+          id: newTargetId(),
+          orgId,
+          scope,
+          kind,
+          target: targetHint(kind, target),
+          events,
+          createdBy,
+          createdAt: new Date().toISOString(),
+          lastDelivery: null,
+        };
+        mockTargets.push(created);
+        return created;
+      },
+      listTargets: (orgId, username, includeOrg) =>
+        mockTargets.filter(
+          (t) => t.orgId === orgId && ((t.scope === "user" && t.createdBy === username) || (t.scope === "org" && includeOrg))
+        ),
+    },
+    { currentUser: mockUser }
+  )
+);
 
 // Environment routing (SPOOL-40) works as on the real server: every job,
 // schedule, chain and history route sees only one environment, chosen the same

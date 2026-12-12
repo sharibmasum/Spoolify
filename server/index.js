@@ -15,6 +15,8 @@ import {
   buildSession, HISTORY_SOURCE, listDatasetMembers, listDatasets, readDatasetMember, readSpoolContent,
   toApiFile, toApiJob, validateDatasetPath,
 } from "./lib/mainframe.js";
+import { createNotificationTargetStore } from "./lib/notification-targets.js";
+import { createNotificationRouter } from "./routes/notification-routes.js";
 import { createOrgRouter } from "./routes/org-routes.js";
 import { createScheduleRouter } from "./routes/schedule-routes.js";
 import { createUserRouter } from "./routes/user-routes.js";
@@ -311,6 +313,9 @@ app.delete(
 // Organizations and environments (SPOOL-38).
 app.use(createOrgRouter(environments, { currentUser }));
 app.use(createUserRouter({ setRole: setMemberRole, currentUser }));
+
+// Notification targets (SPOOL-42).
+app.use(createNotificationRouter(createNotificationTargetStore(), { currentUser }));
 
 app.get("/api/stream", read, handleStream);
 

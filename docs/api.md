@@ -1004,7 +1004,7 @@ to. One user can have different roles in different organizations.
 | --- | --- |
 | `viewer` | Read only |
 | `operator` | Also submit and cancel jobs, manage schedules and chains, delete history |
-| `admin` | Also change roles and register environments (and, once they exist, manage notification targets) |
+| `admin` | Also change roles, register environments and manage the organization's notification targets |
 
 On the real server, a `viewer` gets `403` from every route that changes
 something. Jobs, schedules, chains and history are checked against the role in
@@ -1157,3 +1157,93 @@ The mock follows the same rules with its own in-memory environments. Each mock
 environment is a separate simulated mainframe. Its writes need no login, and a
 mock login is a platform admin, so it can use every mock environment.
 
+## Notification targets
+
+Since SPOOL-42 (FR-21, PRD §9.4), a notification target says where an event's
+notification goes: an email address or a webhook URL, subscribed to one or more
+event types. [notifications.md](notifications.md) covers the events and how
+delivery works.
+
+Targets always belong to the caller's organization (`orgId` from
+`GET /api/me`), never one named in the request. Each has a `scope`:
+
+| `scope` | Whose | Who can create it | Who sees it in `GET` |
+| --- | --- | --- | --- |
+| `org` | The organization's | Its admins | Its admins |
+| `user` | The creator's own | Any operator or admin, for themselves | Only the creator, not even an admin |
+
+A platform admin counts as an admin of the organization they act in. A viewer
+can't create or list targets (`403`).
+
+### Notification target shape
+
+```json
+{
+  "id": "nt_5a1b2c3d",
+  "orgId": "org_default",
+  "scope": "org",
+  "kind": "webhook",
+  "target": "https://hooks.slack.com/…",
+  "events": ["job.failed", "schedule.failed"],
+  "createdBy": "RUSHD",
+  "createdAt": "2026-12-06T15:00:00.000Z",
+  "lastDelivery": {
+    "status": "failed",
+    "attempts": 4,
+    "error": "HTTP 500",
+    "at": "2026-12-06T15:03:05.000Z"
+  }
+}
+```
+
+- `kind`: `email` or `webhook`.
+- `target`: an email address is shown in full. A webhook URL is shown as its
+  origin followed by `/…`, because Slack, Discord and Teams put the secret in
+  the path. The full URL is stored encrypted (it needs `SPOOLIFY_SECRET_KEY`)
+  and never returned.
+- `events`: one or more of `job.failed`, `chain.failed`, `chain.completed`,
+  `schedule.failed`, always in that order.
+- `lastDelivery`: the latest delivery to this target, or `null` before the
+  first one. `status` is `delivered` or `failed`. `error` is why the last
+  attempt failed (`null` when delivered), with secrets removed. Nothing sends
+  notifications until MF-06 (SPOOL-45), so this is `null` for now.
+
+## 31. Create a notification target
+
+`POST /api/notifications` with `Content-Type: application/json`.
+
+```json
+{
+  "scope": "org",
+  "kind": "webhook",
+  "target": "https://hooks.slack.com/services/T000/B000/XXXX",
+  "events": ["job.failed", "schedule.failed"]
+}
+```
+
+All four fields are required, and no others are allowed. A webhook `target`
+must be an `https` URL of at most 2048 characters, with no user name or
+password in it. An email `target` must look like an email address. Repeated
+events are saved once.
+
+Response: `201 Created`, the notification target shape.
+
+Errors: `400` (missing, unknown or invalid field, including `orgId`), `401`,
+`403` (a viewer, or `scope: "org"` without the admin role), `415`, `500`
+(`SPOOLIFY_SECRET_KEY` not set on the real server).
+
+## 32. List notification targets
+
+`GET /api/notifications`. Needs the `operator` role or higher.
+
+Returns the targets the caller may see (see the table above), oldest first:
+an admin gets the organization's targets and their own, an operator gets only
+their own.
+
+Response: `200 OK`, an array of notification target shapes.
+
+Errors: `401`, `403` (a viewer).
+
+The mock has both routes with the same rules, shapes and errors, kept in
+memory. Every mock login is an admin, and the mock never sends notifications,
+so `lastDelivery` stays `null`.
