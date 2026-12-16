@@ -80,7 +80,7 @@ export function createNotificationTargetStore() {
   };
 }
 
-// For delivery (MF-06): every target in the organization subscribed to eventType,
+// For delivery (notification-events.js): every target in the organization subscribed to eventType,
 // with the real, decrypted address or URL. Never send this to a client.
 export function targetsForEvent(orgId, eventType) {
   return listNotificationTargetsForEvent(orgId, eventType).map((row) => ({

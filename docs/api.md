@@ -1299,8 +1299,12 @@ can't create or list targets (`403`).
   `schedule.failed`, always in that order.
 - `lastDelivery`: the latest delivery to this target, or `null` before the
   first one. `status` is `delivered` or `failed`. `error` is why the last
-  attempt failed (`null` when delivered), with secrets removed. Nothing sends
-  notifications until MF-06 (SPOOL-45), so this is `null` for now.
+  attempt failed (`null` when delivered), with secrets removed. `attempts` is
+  `0` when nothing could be tried, e.g. an email target on a server with no
+  `SMTP_URL`. A webhook that is still being retried has no result yet.
+
+Notifications are sent by the real server when a job, chain or schedule fails,
+or a chain completes; see [notifications.md](notifications.md#when-events-fire).
 
 ## 31. Create a notification target
 

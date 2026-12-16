@@ -65,7 +65,10 @@ export function cronError(expression) {
 // submit(jcl, { scheduleId, owner, environmentId, orgId }): the same submit path
 // POST /api/jobs uses; resolves to the API job. owner is null on the mock, which
 // has no login.
-export function createScheduler({ source, submit }) {
+// onFailed(schedule, orgId), optional: called when a fire could not submit its job
+// (SPOOL-45), with the schedule in its API shape (lastError set). It never delays
+// or breaks the scheduler.
+export function createScheduler({ source, submit, onFailed }) {
   const armed = new Map(); // schedule id -> { stop() }
 
   async function fire(row, task) {
@@ -86,6 +89,11 @@ export function createScheduler({ source, submit }) {
     } catch (err) {
       done.last_error = err.message;
       console.error(`Schedule ${row.id} (${row.name}) failed to submit: ${err.message}`);
+      try {
+        onFailed?.(toApiSchedule({ ...row, ...done }), row.org_id);
+      } catch (hookErr) {
+        console.error(`Schedule ${row.id} failure listener failed: ${hookErr.message}`);
+      }
     }
 
     if (row.run_at) armed.delete(row.id);

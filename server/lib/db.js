@@ -276,6 +276,15 @@ const updateStatus = db.prepare(
      )
      AND (status IS NOT @status OR return_code IS NOT @returnCode)`
 );
+// The same row updateStatus would change, read first so a job that is just
+// finishing can be reported with its organization and the Spoolify user who
+// submitted it (SPOOL-45).
+const selectUnfinished = db.prepare(
+  `SELECT id, owner, org_id FROM job_history
+   WHERE api_id = @id AND source = @source AND finished_at IS NULL
+     AND (@environmentId IS NULL OR environment_id = @environmentId)
+   ORDER BY id DESC LIMIT 1`
+);
 const selectOne = db.prepare("SELECT * FROM job_history WHERE id = ? AND source = ? AND environment_id = ?");
 const deleteOne = db.prepare("DELETE FROM job_history WHERE id = ? AND source = ? AND environment_id = ?");
 
@@ -300,19 +309,49 @@ const recordSubmittedTx = db.transaction((job, jcl, source, tags) => {
   applyRetention(source, timestamp);
 });
 
+// Returns the jobs that just reached OUTPUT: { job, orgId, owner }. A history row
+// finishes once (updateStatus only touches unfinished rows), so each job is
+// returned here exactly once, however many times it is looked at afterwards.
 const recordStatusesTx = db.transaction((jobs, source) => {
   const timestamp = now();
+  const finished = [];
   for (const job of jobs) {
-    updateStatus.run({
+    const params = {
       id: job.id,
       status: job.status,
       returnCode: job.returnCode ?? null,
       environmentId: job.environmentId ?? null,
       source,
       now: timestamp,
-    });
+    };
+    const row = job.status === "OUTPUT" ? selectUnfinished.get(params) : undefined;
+    const { changes } = updateStatus.run(params);
+    if (row && changes > 0) finished.push({ job, orgId: row.org_id, owner: row.owner });
   }
+  return finished;
 });
+
+// Listeners for jobs that have just finished (SPOOL-45). Called after the status
+// is saved, so a listener that throws can't undo or block it.
+const jobFinishedListeners = new Set();
+
+// listener({ job, orgId, owner }). Returns a function that removes it.
+export function onJobFinished(listener) {
+  jobFinishedListeners.add(listener);
+  return () => jobFinishedListeners.delete(listener);
+}
+
+function announceFinished(finished) {
+  for (const entry of finished) {
+    for (const listener of jobFinishedListeners) {
+      try {
+        listener(entry);
+      } catch (err) {
+        console.error(`Job finished listener failed: ${err.message}`);
+      }
+    }
+  }
+}
 
 // job is the shared API job shape (docs/api.md); source is "mock" or "mainframe".
 // tags say where the job ran (environmentId, orgId) and what submitted it:
@@ -326,9 +365,10 @@ export const recordSubmitted = safely(
 // Brings history up to date with jobs the server has just seen. Jobs with no
 // unfinished history row (finished, or never submitted through Spoolify) are skipped.
 // Each job's environmentId limits the update to rows from that environment.
-export const recordStatus = safely("update", (jobOrJobs, source) =>
-  recordStatusesTx(Array.isArray(jobOrJobs) ? jobOrJobs : [jobOrJobs], source)
-);
+export const recordStatus = safely("update", (jobOrJobs, source) => {
+  const finished = recordStatusesTx(Array.isArray(jobOrJobs) ? jobOrJobs : [jobOrJobs], source);
+  announceFinished(finished);
+});
 
 function toHistoryJob(row, { withJcl = false } = {}) {
   const job = {

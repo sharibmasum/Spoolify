@@ -84,8 +84,21 @@ const jobFields = (job) => ({
 //   environment. Rejects with an error whose status is 401 or 404 when looking
 //   again would not help.
 // pollMs: how often a running step's job is looked up.
-export function createChainRunner({ source, submit, getJob, pollMs }) {
+// onFinished(chain, orgId), optional (SPOOL-45): called once when a chain ends by
+// itself, succeeded or failed, with the chain in its API shape. Not called for a
+// canceled chain, or one marked failed by a restart. It never delays or breaks
+// the chain.
+export function createChainRunner({ source, submit, getJob, pollMs, onFinished }) {
   const running = new Map(); // chain id -> { canceled }
+
+  function announce(chainId) {
+    try {
+      const row = getChain(chainId, source);
+      if (row && onFinished) onFinished(toApiChain(row), row.org_id);
+    } catch (err) {
+      console.error(`Chain ${chainId} finish listener failed: ${err.message}`);
+    }
+  }
 
   // Looks the job up until it reaches OUTPUT, keeping the step's status current.
   async function waitForOutput(chainId, index, job, environmentId) {
@@ -116,7 +129,9 @@ export function createChainRunner({ source, submit, getJob, pollMs }) {
     const control = running.get(chainId);
     // A canceled chain already has its final status; only its steps still update.
     const stop = (status, error) => {
-      if (!control.canceled) finishChain(chainId, status, error);
+      if (control.canceled) return;
+      finishChain(chainId, status, error);
+      announce(chainId);
     };
     try {
       for (const [index, step] of steps.entries()) {
@@ -176,7 +191,10 @@ export function createChainRunner({ source, submit, getJob, pollMs }) {
       running.set(id, { canceled: false });
       runChain(id, steps, owner, { environmentId, orgId }).catch((err) => {
         console.error(`Chain ${id} stopped unexpectedly: ${err.message}`);
-        if (getChain(id, source)?.status === "running") finishChain(id, "failed", err.message);
+        if (getChain(id, source)?.status === "running") {
+          finishChain(id, "failed", err.message);
+          announce(id);
+        }
       });
       return toApiChain(getChain(id, source));
     },

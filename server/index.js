@@ -6,7 +6,7 @@ import { CancelJobs, GetJobs, SubmitJobs } from "@zowe/zos-jobs-for-zowe-sdk";
 import { currentUser, login, logout, me } from "./lib/auth.js";
 import { createAiRouter } from "./routes/ai-routes.js";
 import { createChainRouter } from "./routes/chain-routes.js";
-import { getSubmittedJcl, recordStatus, recordSubmitted, setMemberRole } from "./lib/db.js";
+import { getSubmittedJcl, onJobFinished, recordStatus, recordSubmitted, setMemberRole } from "./lib/db.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
 import { createChainRunner } from "./lib/jobChains.js";
 import { createEnvironmentScope } from "./lib/environment-scope.js";
@@ -18,6 +18,7 @@ import {
   buildSession, HISTORY_SOURCE, listDatasetMembers, listDatasets, readDatasetMember, readSpoolContent,
   toApiFile, toApiJob, validateDatasetPath,
 } from "./lib/mainframe.js";
+import { chainEvent, createNotifier, isFailedJob, jobFailedEvent, scheduleFailedEvent } from "./lib/notification-events.js";
 import { createNotificationTargetStore } from "./lib/notification-targets.js";
 import { createNotificationRouter } from "./routes/notification-routes.js";
 import { createOrgRouter } from "./routes/org-routes.js";
@@ -170,8 +171,17 @@ const asHttpError = (err) => {
   throw toHttpError(err);
 };
 
+// Notifications (SPOOL-45): a job, chain or schedule that fails is sent to the
+// organization's saved targets (lib/notification-events.js). Sending never waits
+// on the endpoint and never blocks a status update.
+const notify = createNotifier();
+onJobFinished(({ job, orgId, owner }) => {
+  if (isFailedJob(job)) notify(orgId, jobFailedEvent(job, owner));
+});
+
 const scheduler = createScheduler({
   source: HISTORY_SOURCE,
+  onFailed: (schedule, orgId) => notify(orgId, scheduleFailedEvent(schedule)),
   // Fired schedules fail the same way a manual submit does, with the same message.
   submit: (jcl, options) => submitJcl(jcl, options).catch(asHttpError),
 });
@@ -180,6 +190,7 @@ app.use(createScheduleRouter(scheduler, HISTORY_SOURCE, { read, write }));
 
 const chains = createChainRunner({
   source: HISTORY_SOURCE,
+  onFinished: (chain, orgId) => notify(orgId, chainEvent(chain)),
   submit: (step, options) => submitJcl(step.jcl, options).catch(asHttpError),
   // Each look at a chain's job also brings its history row up to date, as GET /api/jobs/:id does.
   getJob: async (id, environmentId) => {
