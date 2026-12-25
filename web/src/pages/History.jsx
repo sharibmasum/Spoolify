@@ -5,6 +5,7 @@ import FilterBar, { EMPTY_FILTERS } from "../components/FilterBar.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 import OutputViewer from "../components/OutputViewer.jsx";
 import { getHistoryEntry, listHistory } from "../lib/api.js";
+import { localDayRange } from "../lib/localDay.js";
 import "../components/history.css";
 
 const EMPTY_HISTORY_FILTERS = { ...EMPTY_FILTERS, from: "", to: "" };
@@ -44,7 +45,7 @@ export default function History({ onRerun, onOpenSuggestion }) {
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    listHistory(filters, environmentId)
+    listHistory({ ...filters, ...localDayRange(filters.from, filters.to) }, environmentId)
       .then((list) => {
         if (cancelled) return;
         setRows(list);
