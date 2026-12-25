@@ -236,7 +236,8 @@ Example request:
 GET /api/jobs?owner=SHARIB&name=HELLO&status=OUTPUT
 ```
 
-Response: `200 OK`, with a JSON array. No matches returns `[]`.
+Response: `200 OK`, with a JSON array. No matches returns `[]`. The order isn't
+guaranteed, so sort by the number in `jobId` for newest first, as the web app does.
 
 ```json
 [
