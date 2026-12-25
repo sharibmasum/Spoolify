@@ -12,7 +12,7 @@ function unreachable() {
 // Sends a request and returns the parsed JSON body. Throws an Error whose
 // message is safe to show on screen, with the HTTP status if the API answered,
 // or with unreachable set if it didn't.
-export async function request(path, options) {
+async function send(path, options) {
   let res;
   try {
     res = await fetch(`${API_URL}${path}`, {
@@ -36,6 +36,27 @@ export async function request(path, options) {
   }
 
   return body;
+}
+
+const accessDeniedListeners = new Set();
+
+// Calls listener after any request is refused with a 401 or 403, which can mean the
+// session ended or the user's role changed (SPOOL-68). It can also mean the mainframe
+// rejected its login, so check GET /api/me before acting on it. Returns a function
+// that removes the listener.
+export function onAccessDenied(listener) {
+  accessDeniedListeners.add(listener);
+  return () => accessDeniedListeners.delete(listener);
+}
+
+// send, for everything but the session calls below.
+export async function request(path, options) {
+  try {
+    return await send(path, options);
+  } catch (err) {
+    if (err.status === 401 || err.status === 403) accessDeniedListeners.forEach((listener) => listener());
+    throw err;
+  }
 }
 
 export function environmentPath(path, environmentId) {
@@ -102,7 +123,7 @@ export function getDatasetMember(environmentId, dataset, member) {
 
 export async function getCurrentUser() {
   try {
-    return await request("/api/me");
+    return await send("/api/me");
   } catch (err) {
     if (err.status === 401) return null;
     throw err;
@@ -110,7 +131,7 @@ export async function getCurrentUser() {
 }
 
 export function login(username, password) {
-  return request("/api/login", {
+  return send("/api/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username, password }),
@@ -118,7 +139,7 @@ export function login(username, password) {
 }
 
 export function logout() {
-  return request("/api/logout", { method: "POST" });
+  return send("/api/logout", { method: "POST" });
 }
 
 // filters: { name, owner, status, from, to }; empty values are left out.

@@ -4,6 +4,12 @@ Spoolify uses username and password login in Phase 1. The web app calls
 `GET /api/me` on startup and shows the login screen when there is no signed-in
 user. The app session is separate from the real server's mainframe credentials.
 
+It asks again whenever the page is looked at (focus) and after any `401` or
+`403` (SPOOL-68), so an expired session leads back to the login screen, and a
+login in another tab or a changed role shows up. A `401` alone doesn't log
+anyone out, because the real server also sends one when the mainframe rejects
+the environment's login.
+
 ## Users and passwords
 
 There is no signup. To create a user or reset an existing user's password,

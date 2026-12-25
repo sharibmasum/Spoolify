@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App.jsx";
 import { job, startFakeServer } from "./test/fakeServer.js";
@@ -163,5 +163,104 @@ describe("telling the user when the list may be out of date (FR-15)", () => {
     const before = listRequests();
     await advance(60000);
     expect(listRequests()).toBe(before);
+  });
+});
+
+describe("a session that ends or changes (SPOOL-68)", () => {
+  const refused = (status, error) => () => ({ status, body: { error } });
+  const signedInAs = () => screen.queryByText(/^Signed in as/)?.textContent ?? null;
+  const canSubmit = () => screen.queryByRole("button", { name: "Submit" }) !== null;
+  const submit = () => act(async () => fireEvent.click(screen.getByRole("button", { name: "Submit" })));
+  const loginScreen = () => screen.findByRole("heading", { name: "Log in to Spoolify" });
+  const focus = () => act(async () => window.dispatchEvent(new Event("focus")));
+
+  async function open() {
+    await openJobs();
+    await waitFor(() => expect(signedInAs()).toBe("Signed in as OPER"));
+  }
+
+  it("a 401 during an action returns to the login screen, saying why", async () => {
+    await open();
+    server.routes["POST /api/jobs"] = refused(401, "Not logged in");
+    server.routes["GET /api/me"] = refused(401, "Not logged in");
+    await submit();
+    await loginScreen();
+    expect(screen.getByText("Your session ended. Log in again.")).toBeTruthy();
+    expect(signedInAs()).toBeNull();
+
+    server.routes["POST /api/login"] = { username: "NEXT" };
+    server.routes["GET /api/me"] = { username: "NEXT", orgId: "org_default", role: "operator" };
+    await act(async () => fireEvent.submit(screen.getByLabelText("Username").form));
+    await waitFor(() => expect(signedInAs()).toBe("Signed in as NEXT"));
+  });
+
+  it("a 401 because the mainframe rejected its login doesn't log the user out", async () => {
+    await open();
+    server.routes["POST /api/jobs"] = refused(401, "Mainframe authentication failed");
+    await submit();
+    expect(await screen.findByText("Mainframe authentication failed")).toBeTruthy();
+    expect(signedInAs()).toBe("Signed in as OPER");
+  });
+
+  it("on focus, shows the user another tab logged in as, with their role", async () => {
+    await open();
+    expect(canSubmit()).toBe(true);
+    server.routes["GET /api/me"] = { username: "VIEWER", orgId: "org_default", role: "viewer" };
+    server.routes["GET /api/orgs"] = [{ id: "org_default", name: "Default", role: "viewer" }];
+    await focus();
+    await waitFor(() => expect(signedInAs()).toBe("Signed in as VIEWER"));
+    await waitFor(() => expect(canSubmit()).toBe(false));
+  });
+
+  it("on focus, an ended session shows the login screen, and no answer changes nothing", async () => {
+    await open();
+    server.routes["GET /api/me"] = () => {
+      throw new TypeError("Failed to fetch");
+    };
+    await focus();
+    expect(signedInAs()).toBe("Signed in as OPER");
+    server.routes["GET /api/me"] = refused(401, "Not logged in");
+    await focus();
+    await loginScreen();
+  });
+
+  it("on focus with nothing changed, keeps the page as it is", async () => {
+    await open();
+    const before = server.requests.length;
+    await focus();
+    expect(server.requests.slice(before).map(({ key }) => key)).toEqual(["GET /api/me"]);
+    expect(server.streams).toHaveLength(1);
+  });
+
+  it("a 403 loads the roles again, so controls the user lost disappear", async () => {
+    await open();
+    server.routes["POST /api/jobs"] = refused(403, "This needs the operator role");
+    server.routes["GET /api/orgs"] = [{ id: "org_default", name: "Default", role: "viewer" }];
+    await submit();
+    await waitFor(() => expect(canSubmit()).toBe(false));
+    expect(signedInAs()).toBe("Signed in as OPER");
+  });
+
+  it("leaves an environment the user can no longer see", async () => {
+    server.routes["GET /api/orgs"] = [
+      { id: "org_default", name: "Default", role: "operator" },
+      { id: "org_b", name: "B", role: "operator" },
+    ];
+    server.routes["GET /api/orgs/org_b/environments"] = [{ id: "env_b", name: "b" }];
+    await open();
+    await act(async () => fireEvent.change(screen.getByLabelText("Environment"), { target: { value: "env_b" } }));
+    server.routes["GET /api/orgs"] = [{ id: "org_default", name: "Default", role: "viewer" }];
+    server.routes["GET /api/me"] = { username: "OPER", orgId: "org_default", role: "viewer" };
+    await focus();
+    await waitFor(() => expect(screen.getByLabelText("Environment").value).toBe("env_default"));
+    expect(server.stream.url).toContain("env_default");
+  });
+
+  it("logging out says nothing about an ended session", async () => {
+    await open();
+    server.routes["POST /api/logout"] = () => ({ status: 204 });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Log out" })));
+    await loginScreen();
+    expect(screen.queryByText(/session ended/)).toBeNull();
   });
 });
