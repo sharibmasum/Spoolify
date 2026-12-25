@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App.jsx";
 import { job, startFakeServer } from "./test/fakeServer.js";
@@ -263,4 +263,19 @@ describe("a session that ends or changes (SPOOL-68)", () => {
     await loginScreen();
     expect(screen.queryByText(/session ended/)).toBeNull();
   });
+});
+
+it("every header link opens its page (SPOOL-73)", async () => {
+  server.routes["GET /api/history"] = [];
+  server.routes["GET /api/chains"] = [];
+  server.routes["GET /api/schedules"] = [];
+  server.routes["GET /api/environments/env_default/datasets"] = [];
+  await openJobs();
+  const links = within(screen.getByRole("navigation")).getAllByRole("link");
+  expect(links.map((link) => link.textContent)).toEqual(["Jobs", "History", "Chains", "Schedules", "Datasets"]);
+  for (const link of [...links].reverse()) {
+    await act(async () => fireEvent.click(link));
+    expect(screen.getByRole("heading", { level: 1, name: link.textContent })).toBeTruthy();
+    expect(link.getAttribute("aria-current")).toBe("page");
+  }
 });
