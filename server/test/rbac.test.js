@@ -9,6 +9,7 @@ import Database from "better-sqlite3";
 import bcrypt from "bcryptjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_ORG_ID, MIGRATIONS, db, insertEnvironment, insertOrganization, saveUser } from "../lib/db.js";
+import { JCL, WRITE_PATTERNS, environmentBody as env, inAnHour, writeRoutes } from "./fixtures/write-routes.js";
 
 // SPOOL-39 (CC-05, FR-19, Gate T2): per-organization roles, enforced server-side.
 // These tests start the real server (index.js) as a separate process, so they check
@@ -83,16 +84,6 @@ function call(cookie, method, path, body) {
   return fetch(`${base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
 }
 
-const JCL = "//HELLO JOB (ACCT),'TEST'\n//STEP1 EXEC PGM=IEFBR14\n";
-const inAnHour = () => new Date(Date.now() + 3600_000).toISOString();
-const env = (name) => ({
-  name,
-  // Nothing listens here, so the registration check finds it unreachable at once.
-  zosmfBaseUrl: "https://127.0.0.1:9",
-  username: "Z12345",
-  password: "Zosmf-Secret-42",
-});
-
 // Seeded straight into the database, since only operators can create them.
 function seedScheduleAndChain() {
   const scheduleId = db
@@ -107,29 +98,6 @@ function seedScheduleAndChain() {
      VALUES (?, 'mainframe', 'OPER1', 'running', ?, 'env_default')`
   ).run(chainId, new Date().toISOString());
   return { scheduleId, chainId };
-}
-
-// Every write route on the real server, with a request a permitted user could send.
-function writeRoutes({ scheduleId, chainId, orgId }) {
-  return {
-    jobs: [
-      ["POST", "/api/jobs", { jcl: JCL }],
-      ["DELETE", "/api/jobs/JOB00001"],
-    ],
-    schedulesAndChains: [
-      ["POST", "/api/schedules", { name: "nightly", jcl: JCL, runAt: inAnHour() }],
-      ["PATCH", `/api/schedules/${scheduleId}`, { enabled: false }],
-      ["DELETE", `/api/schedules/${scheduleId}`],
-      ["POST", "/api/chains", { steps: [{ jcl: JCL }] }],
-      ["POST", `/api/chains/${chainId}/cancel`],
-    ],
-    history: [["DELETE", "/api/history/999999"]],
-    management: [
-      ["POST", `/api/orgs/${orgId}/environments`, env("mgmt")],
-      ["PATCH", "/api/users/OPER1", { role: "operator" }],
-      ["POST", "/api/orgs", { name: "Another org" }],
-    ],
-  };
 }
 
 let ids;
@@ -150,25 +118,11 @@ afterAll(() => {
 });
 
 describe("a viewer", () => {
-  const routes = () => Object.values(writeRoutes(ids)).flat();
-
-  it.each([
-    ["POST", "/api/jobs"],
-    ["DELETE", "/api/jobs/:id"],
-    ["POST", "/api/schedules"],
-    ["PATCH", "/api/schedules/:id"],
-    ["DELETE", "/api/schedules/:id"],
-    ["POST", "/api/chains"],
-    ["POST", "/api/chains/:id/cancel"],
-    ["DELETE", "/api/history/:id"],
-    ["POST", "/api/orgs/:id/environments"],
-    ["PATCH", "/api/users/:username"],
-    ["POST", "/api/orgs"],
-  ])("gets 403 from %s %s", async (method, pattern) => {
-    const index = routes().findIndex(([m, path]) => m === method && pathMatches(pattern, path));
-    const [, path, body] = routes()[index];
-    const res = await call(viewer, method, path, body);
-    expect(res.status).toBe(403);
+  it.each(WRITE_PATTERNS)("gets 403 from %s %s", async (method, pattern) => {
+    const [, , path, body] = Object.values(writeRoutes(ids))
+      .flat()
+      .find(([m, p]) => m === method && p === pattern);
+    expect((await call(viewer, method, path, body)).status).toBe(403);
   });
 
   it("changed nothing", async () => {
@@ -190,16 +144,11 @@ describe("a viewer", () => {
   });
 });
 
-function pathMatches(pattern, path) {
-  const regex = new RegExp(`^${pattern.replace(/:[a-z]+/g, "[^/]+")}$`);
-  return regex.test(path);
-}
-
 describe("an operator", () => {
   it("gets past the role check on every job, schedule, chain and history route", async () => {
     const { jobs, schedulesAndChains, history } = writeRoutes(ids);
     const statuses = [];
-    for (const [method, path, body] of [...jobs, ...schedulesAndChains, ...history]) {
+    for (const [method, , path, body] of [...jobs, ...schedulesAndChains, ...history]) {
       statuses.push([method, path, (await call(operator, method, path, body)).status]);
     }
     for (const [, , status] of statuses) expect(DENIED).not.toContain(status);
@@ -257,7 +206,7 @@ describe("an admin", () => {
 
 describe("without a login", () => {
   it("every write route returns 401", async () => {
-    for (const [method, path, body] of Object.values(writeRoutes(ids)).flat()) {
+    for (const [method, , path, body] of Object.values(writeRoutes(ids)).flat()) {
       expect((await call(null, method, path, body)).status, `${method} ${path}`).toBe(401);
     }
   });
