@@ -554,7 +554,8 @@ Optional query parameters:
 `from` and `to` accept a date (`2026-11-14`) or an ISO date-time with a time zone
 (`2026-11-14T09:30:00Z`, `2026-11-14T09:30:00-05:00`). A date means a UTC day
 and includes the whole day, so `from=2026-11-14&to=2026-11-14` returns all of
-that day's jobs.
+that day's jobs. To filter by a day in another time zone, send its first and last
+moments as date-times, as the web app does.
 
 Filters combine with AND. Each parameter may appear only once.
 Unknown query parameters are rejected. Results are newest first.
