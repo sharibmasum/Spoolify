@@ -6,10 +6,11 @@ import { JCL_TEMPLATES } from "../lib/jclTemplates.js";
 
 // Matches the server's limit (POST /api/chains).
 const MAX_STEPS = 20;
-const JOB_NAME = /^\/\/([A-Z@#$][A-Z0-9@#$]{0,7})[ \t]+JOB(?:[ \t,]|$)/im;
+// Same rule as server/lib/jcl.js: uppercase only, as z/OS requires.
+const JOB_NAME = /^\/\/([A-Z@#$][A-Z0-9@#$]{0,7})[ \t]+JOB(?:[ \t]|$)/m;
 
 function jobName(jcl) {
-  return JOB_NAME.exec(jcl)?.[1].toUpperCase() ?? null;
+  return JOB_NAME.exec(jcl)?.[1] ?? null;
 }
 
 // Builds a job chain (SPOOL-15): one JCL editor per step, in run order.
@@ -119,7 +120,7 @@ export default function ChainBuilder({ onStarted }) {
         )}
         {!error && missingJobCard !== -1 && (
           <p className="submit-form__message" role="status">
-            Step {missingJobCard + 1} needs a JOB statement.
+            Step {missingJobCard + 1} needs a JOB statement, in uppercase.
           </p>
         )}
         <button
