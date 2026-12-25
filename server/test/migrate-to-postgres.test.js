@@ -72,12 +72,13 @@ describe.runIf(process.env.DATABASE_URL)("npm run migrate:postgres", () => {
     const { path, old } = oldInstall();
     const checksums = () => [path, `${path}-wal`].map((file) => createHash("sha256").update(readFileSync(file)).digest("hex"));
     const before = checksums();
-    const { code, output } = await migrate(path, { DATABASE_URL: url.href });
+    const TMPDIR = mkdtempSync(join(tmpdir(), "spoolify-tmp-"));
+    const { code, output } = await migrate(path, { DATABASE_URL: url.href, TMPDIR });
     expect(output).toMatch(/^job_history +450 +450$/m);
     expect(output).toMatch(/^chains +2 +2$/m);
     expect(code).toBe(0);
     expect(checksums()).toEqual(before);
-    expect(readdirSync(tmpdir()).filter((name) => name.startsWith("spoolify-to-postgres-"))).toEqual([]);
+    expect(readdirSync(TMPDIR)).toEqual([]); // its working copy has password hashes in it
 
     target = await openPostgres(url.href);
     const [first, second] = await target.all("SELECT * FROM job_history ORDER BY id LIMIT 2");
