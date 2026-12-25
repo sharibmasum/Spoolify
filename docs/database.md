@@ -74,12 +74,12 @@ that already has data. IDs stay the same.
 **To go back**, remove `DATABASE_URL` and restart. The SQLite file is as it was when you
 moved; nothing recorded since then is in it.
 
-In containers, run step 4 inside the server's container, where the file is on the `data`
-volume. `DATABASE_URL` must name a host the container can reach, not `localhost`:
+In containers, run step 4 in the server's container, where the file is on the `data`
+volume, with the version you are deploying. `DATABASE_URL` must name a host the container can reach, not `localhost`:
 
 ```bash
 docker compose stop server
-docker compose -f docker-compose.yml -f docker-compose.real.yml run --rm server npm run migrate:postgres
+SPOOLIFY_TAG=<sha> docker compose -f docker-compose.yml -f docker-compose.real.yml run --rm server npm run migrate:postgres
 ```
 
 Then deploy as usual ([deploy.md](deploy.md)).
