@@ -2,6 +2,7 @@ import express from "express";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listHistory, recordSubmitted } from "../lib/db.js";
+import { advanceClock } from "./fixtures/clock.js";
 import { createScheduler } from "../lib/scheduler.js";
 import { createScheduleRouter } from "../routes/schedule-routes.js";
 import { defaultEnvironment } from "../lib/environment-scope.js";
@@ -61,7 +62,7 @@ async function restartAt(server, iso) {
   return startServer({ source: server.source });
 }
 
-const advanceTo = (iso) => vi.advanceTimersByTimeAsync(Date.parse(iso) - Date.now());
+const advanceTo = (iso) => advanceClock(Date.parse(iso) - Date.now(), 30_000);
 
 const create = (server, body) => server.api.post("/api/schedules").send(body);
 const get = async (server, id) => (await server.api.get(`/api/schedules/${id}`).expect(200)).body;
@@ -396,7 +397,7 @@ describe("restart", () => {
     const { body } = await create(before, { jcl: JCL, cron: "* * * * *" }).expect(201);
 
     const after = await restartAt(before, "2026-12-01T12:05:30Z"); // missed 12:01–12:05
-    await vi.advanceTimersByTimeAsync(0);
+    await advanceClock(0, 1);
     expect(after.submit).not.toHaveBeenCalled();
     expect(await get(after, body.id)).toMatchObject({ enabled: true, nextRunAt: at("2026-12-01T12:06:00Z") });
 
@@ -409,7 +410,7 @@ describe("restart", () => {
     const { body } = await create(before, { jcl: JCL, runAt: "2026-12-01T12:02:00Z" }).expect(201);
 
     const after = await restartAt(before, "2026-12-01T12:05:00Z");
-    await vi.advanceTimersByTimeAsync(0);
+    await advanceClock(0, 1);
     expect(after.submit).toHaveBeenCalledTimes(1);
     expect(await get(after, body.id)).toMatchObject({
       enabled: false,
@@ -430,7 +431,7 @@ describe("restart", () => {
     const { body } = await create(before, { jcl: JCL, runAt: "2026-12-01T13:00:00Z" }).expect(201);
 
     const after = await restartAt(before, "2026-12-01T12:30:00Z");
-    await vi.advanceTimersByTimeAsync(0);
+    await advanceClock(0, 1);
     expect(after.submit).not.toHaveBeenCalled();
     expect((await get(after, body.id)).nextRunAt).toBe(at("2026-12-01T13:00:00Z"));
 

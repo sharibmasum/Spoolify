@@ -1,3 +1,4 @@
+import "dotenv/config"; // for DATABASE_URL
 import bcrypt from "bcryptjs";
 import { createInterface } from "node:readline";
 import { ROLES, normalizeUsername } from "../lib/auth.js";

@@ -1,12 +1,8 @@
 import { fileURLToPath } from "node:url";
-import { openSqlite } from "./database.js";
+import { openPostgres, openSqlite } from "./database.js";
 import { DEFAULT_ENVIRONMENT_ID, DEFAULT_ORG_ID } from "./migrations.js";
 
 export { DEFAULT_ENVIRONMENT_ID, DEFAULT_ORG_ID };
-
-// One SQLite file shared by the real and mock servers. SPOOLIFY_DB overrides the
-// path, e.g. to point a test run at a throwaway file.
-const DB_PATH = process.env.SPOOLIFY_DB || fileURLToPath(new URL("../spoolify.db", import.meta.url));
 
 // History retention (FR-16), set in the environment so it can change without a code
 // change. Rows past either limit are archived, never deleted: nothing exports history
@@ -25,7 +21,12 @@ export const HISTORY_MAX_ROWS = readLimit("HISTORY_MAX_ROWS", 500);
 // Rows submitted more than this many days ago are archived. Off by default.
 export const HISTORY_MAX_AGE_DAYS = readLimit("HISTORY_MAX_AGE_DAYS", 0);
 
-export const db = openSqlite(DB_PATH);
+// Postgres when DATABASE_URL is set (SPOOL-57, docs/database.md). Otherwise one SQLite
+// file, shared by the real and mock servers. SPOOLIFY_DB overrides its path, e.g. to
+// point a test run at a throwaway file.
+export const db = process.env.DATABASE_URL
+  ? await openPostgres(process.env.DATABASE_URL)
+  : openSqlite(process.env.SPOOLIFY_DB || fileURLToPath(new URL("../spoolify.db", import.meta.url)));
 
 // A job that ran must not turn into a failed request because its history couldn't be
 // saved, so a failure is logged and the request carries on.

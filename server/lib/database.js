@@ -1,7 +1,9 @@
 import Sqlite from "better-sqlite3";
-import { MIGRATIONS } from "./migrations.js";
+import pg from "pg";
+import { MIGRATIONS, POSTGRES_MIGRATIONS } from "./migrations.js";
 
-// The one way to run SQL. Every database is opened as the same small object:
+// The one way to run SQL (SPOOL-57, docs/database.md). SQLite and Postgres run the same
+// queries, so SQL has to work on both. Every database is opened as the same small object:
 //   all(sql, params)  the rows
 //   get(sql, params)  the first row, or null
 //   run(sql, params)  how many rows it changed
@@ -68,5 +70,92 @@ export function openSqlite(path) {
   };
 }
 
-// True if the error is a row breaking a UNIQUE rule.
-export const isUniqueViolation = (err) => err.code === "SQLITE_CONSTRAINT_UNIQUE";
+// Postgres numbers its placeholders. Turns @name and ? into $1, $2, ... and returns
+// { text, names }, where names says which value each number is.
+function toPostgres(sql) {
+  const names = [];
+  const text = sql.replace(/@(\w+)|\?/g, (placeholder, name) => {
+    if (name === undefined) names.push(names.length);
+    else if (!names.includes(name)) names.push(name);
+    return `$${name === undefined ? names.length : names.indexOf(name) + 1}`;
+  });
+  return { text, names };
+}
+
+// Postgres text can't hold a NUL character, and one in a job's JCL must not lose the
+// job's history, so it is stored as the "unreadable character" sign.
+const storable = (value) => (typeof value === "string" ? value.replaceAll("\0", "\uFFFD") : value);
+
+const BIGINT = 20; // pg returns these as text; IDs and counts here are safely exact numbers
+const types = {
+  getTypeParser: (oid, format) => (oid === BIGINT ? Number : pg.types.getTypeParser(oid, format)),
+};
+
+export async function openPostgres(url) {
+  const pool = new pg.Pool({
+    connectionString: url,
+    types,
+    connectionTimeoutMillis: 10_000,
+    allowExitOnIdle: true, // so a script ends when it is done
+  });
+  // Without a listener, losing an idle connection would stop the server. The next query
+  // opens a new one.
+  pool.on("error", (err) => console.error(`Lost a database connection: ${err.message}`));
+
+  const statements = new Map();
+  function queriesOn(client) {
+    async function query(sql, params = []) {
+      if (!statements.has(sql)) statements.set(sql, toPostgres(sql));
+      const { text, names } = statements.get(sql);
+      const bound = names.map((name) => {
+        // pg would quietly send null.
+        if (params[name] === undefined) throw new Error(`Missing SQL parameter: ${name}`);
+        return storable(params[name]);
+      });
+      return client.query(text, bound);
+    }
+    return {
+      all: async (sql, params) => (await query(sql, params)).rows,
+      get: async (sql, params) => (await query(sql, params)).rows[0] ?? null,
+      run: async (sql, params) => (await query(sql, params)).rowCount,
+    };
+  }
+
+  async function withTransaction(fn) {
+    const client = await pool.connect();
+    let broken;
+    try {
+      await client.query("BEGIN");
+      const result = await fn(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (err) {
+      // If even the rollback fails, the connection is dropped, which also undoes it.
+      await client.query("ROLLBACK").catch((rollbackErr) => (broken = rollbackErr));
+      throw err;
+    } finally {
+      client.release(broken);
+    }
+  }
+
+  await withTransaction(async (client) => {
+    // One server at a time, in case two start on a new database together.
+    await client.query("SELECT pg_advisory_xact_lock(57)");
+    await client.query("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)");
+    const { rows } = await client.query("SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations");
+    for (const [index, migration] of POSTGRES_MIGRATIONS.entries()) {
+      if (index < rows[0].version) continue;
+      await client.query(migration);
+      await client.query("INSERT INTO schema_migrations (version) VALUES ($1)", [index + 1]);
+    }
+  });
+
+  return {
+    ...queriesOn(pool),
+    transaction: (fn) => withTransaction((client) => fn(queriesOn(client))),
+    close: () => pool.end(),
+  };
+}
+
+// True if the error is a row breaking a UNIQUE rule, on either database.
+export const isUniqueViolation = (err) => err.code === "SQLITE_CONSTRAINT_UNIQUE" || err.code === "23505";

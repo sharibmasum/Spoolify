@@ -2,6 +2,7 @@ import express from "express";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordStatus, recordSubmitted } from "../lib/db.js";
+import { advanceClock } from "./fixtures/clock.js";
 import { createChainRunner, passed } from "../lib/jobChains.js";
 import { createChainRouter } from "../routes/chain-routes.js";
 import { defaultEnvironment } from "../lib/environment-scope.js";
@@ -76,7 +77,7 @@ async function restart(server) {
 const startChain = (server, steps) => server.api.post("/api/chains").send({ steps });
 const get = async (server, id) => (await server.api.get(`/api/chains/${id}`).expect(200)).body;
 const states = (chain) => chain.steps.map((step) => step.state);
-const advance = (ms) => vi.advanceTimersByTimeAsync(ms);
+const advance = (ms) => advanceClock(ms, POLL_MS);
 // Long enough for every step of a short chain to run and be noticed.
 const runToEnd = () => advance(60_000);
 
@@ -105,6 +106,7 @@ describe("POST /api/chains", () => {
       [1, "SORT", "pending"],
       [2, "REPORT", "pending"],
     ]);
+    await advance(0); // the chain runs in the background
     expect(server.submit).toHaveBeenCalledTimes(1);
     expect(server.submit).toHaveBeenCalledWith(
       { jcl: jcl("EXTRACT"), name: "EXTRACT" },

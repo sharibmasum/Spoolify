@@ -334,8 +334,9 @@ describe("migrating an existing install (NFR-01)", () => {
     );
     old.close();
 
-    const previous = process.env.SPOOLIFY_DB;
+    const { SPOOLIFY_DB, DATABASE_URL } = process.env;
     process.env.SPOOLIFY_DB = path;
+    delete process.env.DATABASE_URL;
     vi.resetModules();
     try {
       const migrated = await import("../lib/db.js");
@@ -362,7 +363,8 @@ describe("migrating an existing install (NFR-01)", () => {
       expect(file.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
       file.close();
     } finally {
-      process.env.SPOOLIFY_DB = previous;
+      process.env.SPOOLIFY_DB = SPOOLIFY_DB;
+      if (DATABASE_URL) process.env.DATABASE_URL = DATABASE_URL;
       vi.resetModules();
     }
   });

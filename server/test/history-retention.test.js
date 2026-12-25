@@ -76,7 +76,7 @@ describe("default policy (no variables set)", () => {
     const archived = await server.api.get("/api/history?archived=true").expect(200);
     expect(names(archived)).toEqual(["J2", "J1"]);
     expect(await server.countRows()).toBe(502);
-  });
+  }, 30_000);
 });
 
 describe("archived rows are retrievable, not gone", () => {
