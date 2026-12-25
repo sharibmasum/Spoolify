@@ -94,12 +94,14 @@ export function hasRole(role, minRole) {
   return ROLES.includes(role) && ROLES.indexOf(role) >= ROLES.indexOf(minRole);
 }
 
-// The logged-in user, read fresh from the database on each call so a change made
-// with seed-user or PATCH /api/users applies at once. Returns { username, orgId,
+// The caller: the API key the request carries (api-keys.js), or else the logged-in
+// user, read fresh from the database on each call so a change made with seed-user or
+// PATCH /api/users applies at once. Returns { username, orgId,
 // platformAdmin, role, roles }, or null when not logged in. orgId is the
 // organization the user acts in, role is their role there (null if none), and
 // roles maps every organization they belong to onto their role in it.
 export function currentUser(req) {
+  if (req.apiKeyUser) return req.apiKeyUser;
   const session = sessionFor(req);
   const user = session ? findUserByUsername(session.username) : null;
   if (!user) return null;
