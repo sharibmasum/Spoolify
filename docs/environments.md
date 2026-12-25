@@ -203,6 +203,11 @@ the mock are lost on restart and never reach the real server.
 
 ## Tests
 
+`server/test/cross-org.test.js` is the proof that organizations are isolated
+(Gates T1 and T2, SPOOL-41). A new route that reads or changes an
+organization's data needs a case there; run it alone with
+`npm --prefix server test -- cross-org`.
+
 `server/test/environment-routing.test.js` covers routing (SPOOL-40) against a
 fake z/OSMF with one host per environment; see [testing.md](testing.md).
 
