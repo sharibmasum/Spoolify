@@ -1,5 +1,5 @@
 import { useCanOperate, useEnvironmentId } from "../lib/environment.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AiExplain from "./AiExplain.jsx";
 import StatusBadge from "./StatusBadge.jsx";
 import { cancelJob, getDatasetMember, getJob, getSpoolFile, listSpoolFiles } from "../lib/api.js";
@@ -257,13 +257,35 @@ function MemberOutput({ member: { environmentId, dataset, name }, onClose }) {
 }
 
 function OutputText({ content, role }) {
-  return <pre className="output-viewer__content" role={role}>{content ?? "Loading…"}</pre>;
+  // tabIndex lets the keyboard reach it to scroll.
+  return <pre className="output-viewer__content" role={role} tabIndex={0}>{content ?? "Loading…"}</pre>;
 }
 
+const FOCUSABLE = "a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, [tabindex='0']";
+
+// While it is open, Tab stays inside the dialog. Closing it puts focus back on what
+// opened it (SPOOL-72).
 function OutputDialog({ title, description, actions, onClose, children }) {
+  const dialogRef = useRef(null);
+  const closeRef = useRef(null);
+
+  useEffect(() => {
+    const opener = document.activeElement;
+    closeRef.current.focus();
+    return () => opener?.focus();
+  }, []);
+
   useEffect(() => {
     function handleKey(e) {
       if (e.key === "Escape") onClose();
+      if (e.key !== "Tab") return;
+      const items = [...dialogRef.current.querySelectorAll(FOCUSABLE)];
+      const edge = e.shiftKey ? items[0] : items.at(-1);
+      // Focus can also be outside, e.g. after the button that had it went away.
+      if (document.activeElement === edge || !dialogRef.current.contains(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? items.at(-1) : items[0]).focus();
+      }
     }
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
@@ -274,9 +296,14 @@ function OutputDialog({ title, description, actions, onClose, children }) {
       className="output-viewer__backdrop"
       // mousedown, not click, so dragging a text selection out of the panel
       // doesn't close it.
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault(); // or the click takes focus from the opener again
+        onClose();
+      }}
     >
       <div
+        ref={dialogRef}
         className="output-viewer"
         role="dialog"
         aria-modal="true"
@@ -293,7 +320,7 @@ function OutputDialog({ title, description, actions, onClose, children }) {
               type="button"
               className="button button--secondary"
               onClick={onClose}
-              autoFocus
+              ref={closeRef}
             >
               Close
             </button>
