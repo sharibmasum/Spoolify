@@ -13,6 +13,7 @@ import { createCallbackSender, createCallbackStore, encryptCallbackUrl, parseCal
 import { JOB_STATEMENT_ERROR, jobNameOf } from "./lib/jcl.js";
 import { createJobWatcher } from "./lib/job-watcher.js";
 import { createChainRunner } from "./lib/jobChains.js";
+import { handleError } from "./lib/error-handler.js";
 import { createEnvironmentScope } from "./lib/environment-scope.js";
 import { createEnvironmentStore, ensureDefaultEnvironment, startHealthChecks } from "./lib/environments.js";
 import { createEnvironmentStreams, POLL_MS } from "./lib/job-stream.js";
@@ -398,10 +399,7 @@ app.use((req, res) => {
   res.status(404).json({ error: "Route not found" });
 });
 
-// Reports body-parser failures (bad JSON, oversized body) as JSON instead of an HTML page.
-app.use((err, req, res, next) => {
-  res.status(err.status || 500).json({ error: err.status ? err.message : "Internal server error" });
-});
+app.use(handleError);
 
 app.listen(PORT, () => {
   scheduler.start();

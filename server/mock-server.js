@@ -5,6 +5,7 @@ import { mockJobs } from "../web/src/lib/mockJobs.js";
 import { createAiRouter } from "./routes/ai-routes.js";
 import { createChainRouter } from "./routes/chain-routes.js";
 import { DEFAULT_ENVIRONMENT_ID, DEFAULT_ORG_ID, recordStatus, recordSubmitted } from "./lib/db.js";
+import { handleError } from "./lib/error-handler.js";
 import { createEnvironmentScope } from "./lib/environment-scope.js";
 import { EnvironmentError } from "./lib/environments.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
@@ -558,20 +559,7 @@ app.use((req, res) => {
   res.status(404).json({ error: "Route not found" });
 });
 
-app.use((error, req, res, next) => {
-  if (res.headersSent) return next(error);
-
-  if (error.type === "entity.too.large") {
-    return res.status(413).json({ error: "Request body exceeds 1 MiB" });
-  }
-
-  if (error.type === "entity.parse.failed") {
-    return res.status(400).json({ error: "Invalid JSON body" });
-  }
-
-  console.error(error);
-  res.status(500).json({ error: "Internal server error" });
-});
+app.use(handleError);
 
 app.listen(port, () => {
   console.log(`Mock server running at http://localhost:${port}`);
