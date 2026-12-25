@@ -1,0 +1,10 @@
+# Added to docker-compose.yml to run the real server with the settings in server/.env:
+#   docker compose -f docker-compose.yml -f docker-compose.real.yml up
+services:
+  server:
+    command: node index.js
+    env_file: server/.env
+    environment:
+      # The container's own, whatever server/.env says.
+      PORT: 4000
+      SPOOLIFY_DB: /data/spoolify.db

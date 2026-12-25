@@ -1,0 +1,30 @@
+# Spoolify in containers (docs/deploy.md). On its own, this runs the mock server, which
+# needs no settings:
+#   docker compose up --build          then open http://localhost:8080
+# docker-compose.real.yml switches it to the real server.
+services:
+  server:
+    image: ${SPOOLIFY_IMAGES:-ghcr.io/sharibmasum/spoolify}-server:${SPOOLIFY_TAG:-latest}
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    command: node mock-server.js
+    init: true # passes on the stop signal, so stopping is quick
+    restart: unless-stopped
+    volumes:
+      - data:/data # the SQLite file
+
+  web:
+    image: ${SPOOLIFY_IMAGES:-ghcr.io/sharibmasum/spoolify}-web:${SPOOLIFY_TAG:-latest}
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${SPOOLIFY_PORT:-8080}:80"
+    depends_on:
+      server:
+        condition: service_healthy
+
+volumes:
+  data:

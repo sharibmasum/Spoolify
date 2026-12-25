@@ -1,0 +1,20 @@
+# Filled in from the environment when the web container starts. Takes over from the dev
+# proxy in vite.config.js.
+server {
+  listen 80;
+  root /usr/share/nginx/html;
+
+  location /api/ {
+    # A variable makes nginx look the server up again, so it is found after a restart
+    # gives it a new address.
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
+    set $api ${API_URL};
+    proxy_pass $api;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host;
+    # GET /api/stream stays open and has to arrive event by event.
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+  }
+}

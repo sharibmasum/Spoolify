@@ -1,0 +1,17 @@
+# Only what the images need. Everything else stays out, so no .env file or database
+# can end up in an image.
+*
+!config
+!server
+!web
+**/node_modules
+**/.env
+**/.env.*
+**/*.db
+**/*.db-*
+**/*.log
+**/dist
+**/test
+**/e2e
+web/playwright-report
+web/test-results
