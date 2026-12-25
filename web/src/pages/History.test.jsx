@@ -23,6 +23,7 @@ const entry = (historyId, name, number, submittedAt) => ({
   chainId: null,
   chainStep: null,
   archivedAt: null,
+  idReused: false,
 });
 
 // Imported after TZ is set, because the page makes its date formats when it loads.
@@ -83,5 +84,54 @@ describe("the date filter follows the browser's days (SPOOL-62)", () => {
   it("leaves an empty date out, and passes on one it can't read", () => {
     expect(localDayRange("", "")).toEqual({ from: "", to: "" });
     expect(localDayRange("202666-12-03", "")).toEqual({ from: "202666-12-03", to: "" });
+  });
+});
+
+describe("a job ID used twice (SPOOL-70)", () => {
+  const old = { ...entry(1, "ABC", 16, "2026-12-01T10:00:00.000Z"), returnCode: "CC 0008" };
+  const newer = { ...entry(2, "ABC", 16, "2026-12-02T10:00:00.000Z"), status: "ACTIVE", returnCode: null, finishedAt: null };
+  const rowsShown = () => screen.getAllByRole("button", { name: /^View output for ABC/ });
+
+  async function open(listed) {
+    const server = startFakeServer();
+    Object.assign(server.routes, {
+      "GET /api/history": listed,
+      "GET /api/history/1": { ...old, idReused: true, jcl: "//ABC JOB" },
+      "GET /api/history/2": { ...newer, jcl: "//ABC JOB" },
+      "GET /api/jobs/ABC-JOB00016": { ...job("ABC", 16), returnCode: "CC 0000" },
+      "GET /api/jobs/ABC-JOB00016/files": [],
+      "GET /api/ai/status": { enabled: false },
+    });
+    await openHistory();
+    await waitFor(() => expect(rowsShown()).toHaveLength(listed.length));
+    return server;
+  }
+
+  it.each([
+    ["marked when the list loaded", true],
+    ["reused since the list loaded", false],
+  ])("the old row says its output is gone and asks for nothing of the newer job (%s)", async (_label, idReused) => {
+    const server = await open([newer, { ...old, idReused }]);
+    await act(async () => fireEvent.click(rowsShown()[1]));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("A newer job has the same ID, JOB00016.");
+    expect(dialog.textContent).toContain("CC 0008");
+    expect(server.requests.filter(({ key }) => key.includes("/api/jobs"))).toEqual([]);
+  });
+
+  it("only the open row follows the live job", async () => {
+    await open([newer, { ...old, idReused: true }]);
+    await act(async () => fireEvent.click(rowsShown()[0]));
+    await waitFor(() => expect(rowsShown()[0].textContent).toContain("CC 0000"));
+    expect(rowsShown()[1].textContent).toContain("CC 0008");
+    expect(rowsShown()[1].textContent).not.toContain("CC 0000");
+  });
+
+  it("says so when the row can't be read", async () => {
+    const server = await open([old]);
+    server.routes["GET /api/history/1"] = () => ({ status: 404, body: { error: "History entry not found" } });
+    await act(async () => fireEvent.click(rowsShown()[0]));
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't open ABC: History entry not found");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

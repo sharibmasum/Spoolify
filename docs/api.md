@@ -517,7 +517,8 @@ longer knows about the job. The real server's limitation is listed under
   "chainId": null,
   "chainStep": null,
   "archivedAt": null,
-  "environmentId": "env_default"
+  "environmentId": "env_default",
+  "idReused": false
 }
 ```
 
@@ -535,6 +536,10 @@ longer knows about the job. The real server's limitation is listed under
   otherwise.
 - `archivedAt`: UTC ISO timestamp of when the retention policy archived the
   row, or `null` if it is current.
+- `idReused`: `true` once a later job in the same environment got the same `id`.
+  `/api/jobs/:id` is then that newer job, so don't show its output or status for
+  this entry, which also stops changing. Only jobs submitted through Spoolify are
+  noticed. A job submitted some other way that reuses an ID is not.
 - `environmentId`: the environment the job ran in. `null` only for rows of an
   organization that had no environment when SPOOL-40's migration ran; no
   environment lists those.

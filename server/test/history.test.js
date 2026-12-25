@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
+import Database from "better-sqlite3";
 import express from "express";
 import request from "supertest";
 import { afterAll, describe, expect, it } from "vitest";
-import { db, recordStatus, recordSubmitted } from "../lib/db.js";
+import { db, getSubmittedJcl, listUnfinishedJobs, MIGRATIONS, onJobFinished, recordStatus, recordSubmitted } from "../lib/db.js";
 import { createHistoryRouter } from "../routes/history-routes.js";
 
 // Covers /api/history (docs/api.md §§8–10) with the default retention policy:
@@ -76,6 +77,7 @@ describe("GET /api/history", () => {
       chainStep: null,
       archivedAt: null,
       environmentId: "env_default",
+      idReused: false,
     });
     expect(entry).not.toHaveProperty("jcl");
   });
@@ -400,3 +402,65 @@ function freePort() {
     });
   });
 }
+
+// SPOOL-70: the mock restarts its job numbers and JES wraps its own, so two history
+// rows can have the same id. The server's job with that id is the newer one.
+describe("reused job IDs", () => {
+  const job = { id: "ABC-JOB00016", jobId: "JOB00016", name: "ABC", owner: "SHARIB", status: "INPUT", returnCode: null };
+  const submit = (server, jcl, tags) => recordSubmitted(job, jcl, server.source, tags);
+  const finish = (server, returnCode) => recordStatus({ ...job, status: "OUTPUT", returnCode }, server.source);
+  const summary = (rows) => rows.map(({ status, returnCode, idReused }) => [status, returnCode, idReused]);
+
+  it("marks the older row, and keeps it marked if the newer one is deleted", async () => {
+    const server = await startServer();
+    submit(server, "//ABC JOB 1");
+    finish(server, "CC 0008");
+    expect(summary(await list(server))).toEqual([["OUTPUT", "CC 0008", false]]);
+    submit(server, "//ABC JOB 2");
+    finish(server, "CC 0000");
+    const [newer, older] = await list(server);
+    expect(summary([newer, older])).toEqual([["OUTPUT", "CC 0000", false], ["OUTPUT", "CC 0008", true]]);
+    expect(getSubmittedJcl(job.id, server.source, "env_default")).toBe("//ABC JOB 2");
+
+    await server.api.delete(`/api/history/${newer.historyId}`).expect(204);
+    expect((await server.api.get(`/api/history/${older.historyId}`).expect(200)).body.idReused).toBe(true);
+    expect(getSubmittedJcl(job.id, server.source, "env_default")).toBeNull();
+  });
+
+  it("never gives an unfinished older row the newer job's result", async () => {
+    const server = await startServer();
+    const finished = [];
+    const stop = onJobFinished((entry) => finished.push(entry));
+    submit(server, "//ABC JOB 1"); // the server stopped before seeing this one finish
+    submit(server, "//ABC JOB 2");
+    for (let i = 0; i < 3; i += 1) finish(server, "CC 0012"); // every later look repeats the status
+    stop();
+    expect(summary(await list(server))).toEqual([["OUTPUT", "CC 0012", false], ["INPUT", null, true]]);
+    expect(finished).toHaveLength(1);
+    expect(listUnfinishedJobs(server.source, "2000-01-01")).toEqual([]);
+  });
+
+  it("leaves the same ID in another environment or on the other server alone", async () => {
+    db.prepare(
+      "INSERT OR IGNORE INTO environments (id, org_id, name, zosmf_base_url, credentials, status, created_at) SELECT 'env_reuse', id, 'reuse', 'https://reuse.test', 'x', 'active', 't' FROM organizations LIMIT 1"
+    ).run();
+    const [server, other] = [await startServer(), await startServer()];
+    submit(server, "//ABC JOB 1");
+    submit(server, "//ABC JOB 2", { environmentId: "env_reuse" });
+    submit(other, "//ABC JOB 3");
+    expect(summary(await list(server))).toEqual([["INPUT", null, false]]);
+  });
+
+  it("the migration marks reused IDs already in the database", () => {
+    const old = new Database(":memory:");
+    for (const sql of MIGRATIONS.slice(0, 11)) old.exec(sql);
+    const add = old.prepare(
+      `INSERT INTO job_history (api_id, job_id, name, owner, status, jcl, source, submitted_at, environment_id)
+       VALUES (?, 'J', 'J', 'O', 'OUTPUT', 'x', ?, 't', ?)`
+    );
+    for (const row of [["A", "mock", null], ["A", "mainframe", null], ["B", "mock", null], ["A", "mock", null]]) add.run(...row);
+    old.exec(MIGRATIONS[11]);
+    expect(old.prepare("SELECT id_reused FROM job_history ORDER BY id").pluck().all()).toEqual([1, 0, 0, 0]);
+    old.close();
+  });
+});

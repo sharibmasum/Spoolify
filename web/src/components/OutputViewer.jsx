@@ -31,8 +31,9 @@ function JobOutput({ job, onJobUpdate, onClose, onOpenJcl }) {
   const [contents, setContents] = useState({}); // fileId -> text
   const [error, setError] = useState(null);
   // The server no longer has this job (e.g. an old history entry whose
-  // spool output aged off). That's a normal case, not an error.
-  const [gone, setGone] = useState(false);
+  // spool output aged off). That's a normal case, not an error. A history entry whose
+  // job ID was reused starts here: the server's job with that ID is a different one.
+  const [gone, setGone] = useState(job.idReused === true);
 
   function handleLoadError(err) {
     if (err.status === 404) setGone(true);
@@ -125,8 +126,9 @@ function JobOutput({ job, onJobUpdate, onClose, onOpenJcl }) {
   if (gone) {
     body = (
       <p className="output-viewer__notice">
-        No output available. {job.name} is no longer on the mainframe, so its
-        output can't be shown.
+        {job.idReused
+          ? `This job's output is no longer available. A newer job has the same ID, ${job.jobId}.`
+          : `No output available. ${job.name} is no longer on the mainframe, so its output can't be shown.`}
       </p>
     );
   } else if (error) {

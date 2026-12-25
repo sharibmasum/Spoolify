@@ -235,6 +235,16 @@ export const MIGRATIONS = [
   // job, encrypted like a webhook URL. It is cleared once that has been done.
   `ALTER TABLE job_history ADD COLUMN callback_url TEXT;
    CREATE INDEX job_history_callback ON job_history (source) WHERE callback_url IS NOT NULL;`,
+
+  // 12: reused job IDs (SPOOL-70). id_reused is 1 once a later job in the same
+  // environment got the same api_id, so the server's job with that ID is not this one.
+  // Stored, not worked out from newer rows, because a newer row can be deleted.
+  `ALTER TABLE job_history ADD COLUMN id_reused INTEGER NOT NULL DEFAULT 0;
+   UPDATE job_history SET id_reused = 1 WHERE EXISTS (
+     SELECT 1 FROM job_history AS newer
+     WHERE newer.api_id = job_history.api_id AND newer.source = job_history.source
+       AND newer.environment_id IS job_history.environment_id AND newer.id > job_history.id
+   );`,
 ];
 
 db.transaction(() => {
@@ -271,6 +281,10 @@ const insertJob = db.prepare(
      (@id, @jobId, @name, @owner, @status, @returnCode, @jcl, @source, @now, @scheduleId, @chainId, @chainStep,
       @environmentId, @orgId, @callback)`
 );
+const markIdReused = db.prepare(
+  `UPDATE job_history SET id_reused = 1
+   WHERE api_id = @id AND source = @source AND environment_id IS @environmentId`
+);
 // Archives every current row older than the newest @limit current rows.
 const archivePastLimit = db.prepare(
   `UPDATE job_history SET archived_at = @now
@@ -284,7 +298,8 @@ const archiveBefore = db.prepare(
    WHERE source = @source AND archived_at IS NULL AND submitted_at < @cutoff`
 );
 // Updates the newest unfinished row for this job in its environment (two
-// mainframes can hand out the same JES ID), and only if something changed.
+// mainframes can hand out the same JES ID), and only if something changed. A row whose
+// ID was reused is left alone: the job seen now is not the one it recorded.
 const updateStatus = db.prepare(
   `UPDATE job_history
    SET status = @status,
@@ -292,7 +307,7 @@ const updateStatus = db.prepare(
        finished_at = CASE WHEN @status = 'OUTPUT' THEN @now ELSE NULL END
    WHERE id = (
        SELECT id FROM job_history
-       WHERE api_id = @id AND source = @source AND finished_at IS NULL
+       WHERE api_id = @id AND source = @source AND finished_at IS NULL AND id_reused = 0
          AND (@environmentId IS NULL OR environment_id = @environmentId)
        ORDER BY id DESC LIMIT 1
      )
@@ -303,7 +318,7 @@ const updateStatus = db.prepare(
 // submitted it (SPOOL-45).
 const selectUnfinished = db.prepare(
   `SELECT id, owner, org_id FROM job_history
-   WHERE api_id = @id AND source = @source AND finished_at IS NULL
+   WHERE api_id = @id AND source = @source AND finished_at IS NULL AND id_reused = 0
      AND (@environmentId IS NULL OR environment_id = @environmentId)
    ORDER BY id DESC LIMIT 1`
 );
@@ -327,6 +342,7 @@ function applyRetention(source, timestamp) {
 
 const recordSubmittedTx = db.transaction((job, jcl, source, tags) => {
   const timestamp = now();
+  markIdReused.run({ id: job.id, source, environmentId: tags.environmentId });
   insertJob.run({ ...job, returnCode: job.returnCode ?? null, jcl, source, now: timestamp, ...tags });
   applyRetention(source, timestamp);
 });
@@ -399,7 +415,8 @@ export function listUnfinishedJobs(source, since) {
   return db
     .prepare(
       `SELECT id, api_id, environment_id FROM job_history
-       WHERE source = ? AND finished_at IS NULL AND submitted_at >= ? AND environment_id IS NOT NULL ORDER BY id`
+       WHERE source = ? AND finished_at IS NULL AND id_reused = 0 AND submitted_at >= ?
+         AND environment_id IS NOT NULL ORDER BY id`
     )
     .all(source, since);
 }
@@ -444,6 +461,7 @@ function toHistoryJob(row, { withJcl = false } = {}) {
     chainStep: row.chain_step,
     archivedAt: row.archived_at,
     environmentId: row.environment_id,
+    idReused: row.id_reused === 1,
   };
   if (withJcl) job.jcl = row.jcl;
   return job;
@@ -483,13 +501,13 @@ export function deleteHistory(id, source, environmentId) {
   return deleteOne.run(id, source, environmentId).changes > 0;
 }
 
-// The JCL a job was submitted with, from its newest history row in this
-// environment, or null if Spoolify didn't submit it. Used by "Suggest a fix"
-// (RA-05), which needs the JCL as written, not JES's numbered JESJCL copy.
+// The JCL a job was submitted with, from its history row in this environment, or
+// null if Spoolify didn't submit it. Used by "Suggest a fix" (RA-05), which needs
+// the JCL as written, not JES's numbered JESJCL copy.
 export function getSubmittedJcl(apiId, source, environmentId) {
   const row = db
     .prepare(
-      "SELECT jcl FROM job_history WHERE api_id = ? AND source = ? AND environment_id = ? ORDER BY id DESC LIMIT 1"
+      "SELECT jcl FROM job_history WHERE api_id = ? AND source = ? AND environment_id = ? AND id_reused = 0"
     )
     .get(apiId, source, environmentId);
   return row?.jcl ?? null;
