@@ -309,7 +309,7 @@ Full detail goes in [docs/api.md](api.md) as each ships; this is the shape of wh
 | `GET /api/datasets/:name/members/:member` | Read a member's content | operator+ |
 | `POST /api/jobs/:id/explain` | Run FR-23 AI explanation on a finished job | operator+ |
 | `POST /api/jobs/:id/suggest-fix` | Run FR-24 AI fix suggestion | operator+ |
-| `POST /api/keys` / `DELETE /api/keys/:id` | Create/revoke a service-account API key | org admin |
+| `POST /api/keys` / `GET /api/keys` / `DELETE /api/keys/:id` | Create/list/revoke a service-account API key | org admin, logged in (not with a key) |
 | `POST /api/jobs` (extended) | Accepts `environmentId` and optional `callbackUrl`. `environmentId` is required when the caller's organization has more than one environment, and may be left out when it has exactly one (NFR-01). The same holds for `POST /api/schedules` and `POST /api/chains`, and, as a query parameter, for every job/schedule/chain/history read and `GET /api/stream` (SPOOL-40; [docs/api.md](api.md) "Environment routing") | operator+ in the environment's organization, or valid API key |
 
 Every existing endpoint in [docs/api.md](api.md) keeps working unchanged for a single-org, single-environment deployment through the end of Phase 2 (NFR-01).

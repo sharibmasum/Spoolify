@@ -110,8 +110,8 @@ Common status codes:
 - `400 Bad Request`: invalid JSON, request fields, or query parameters.
 - `400 Bad Request` also: `environmentId` is missing while the caller's
   organization has more than one environment, or is not a string.
-- `401 Unauthorized`: real server only; not logged in (or wrong username or
-  password on `POST /api/login`), or the mainframe rejected the environment's
+- `401 Unauthorized`: an unknown or revoked API key; or, on the real server only,
+  not logged in (or wrong username or password on `POST /api/login`), or the mainframe rejected the environment's
   stored login.
 - `403 Forbidden`: logged in, but the user's role doesn't allow this (see "Roles").
 - `404 Not Found`: unknown job, spool file, or route, or an environment that
@@ -1345,3 +1345,86 @@ Errors: `401`, `403` (a viewer).
 The mock has both routes with the same rules, shapes and errors, kept in
 memory. Every mock login is an admin, and the mock never sends notifications,
 so `lastDelivery` stays `null`.
+
+## API keys
+
+Since SPOOL-52 (FR-25), a CI/CD pipeline can call the API with a key instead of
+a login. Send it on every request:
+
+```
+Authorization: Bearer spk_…
+```
+
+A key belongs to one organization and has one role, checked like a user's (see
+"Roles"). It sees and acts in that organization only. `GET /api/me` and the
+`owner` of what it creates show the user who created the key. An unknown or
+revoked key gets `401` (`Invalid or revoked API key`) from every route,
+including the reads that need no login. [ci-integration.md](ci-integration.md)
+shows a pipeline using one.
+
+The three routes below need the `admin` role in the caller's organization, or a
+platform admin, and a login: a key can't manage keys, whatever its role
+(`403`). They only ever touch the caller's own organization.
+
+### API key shape
+
+```json
+{
+  "id": "key_5a1b2c3d",
+  "orgId": "org_default",
+  "name": "GitHub Actions",
+  "role": "operator",
+  "prefix": "spk_Vd3kQz1x",
+  "createdBy": "RUSHD",
+  "createdAt": "2026-12-25T15:00:00.000Z",
+  "lastUsedAt": null,
+  "revokedAt": null
+}
+```
+
+- `prefix`: the start of the key, to tell keys apart. The full key is never
+  shown again.
+- `lastUsedAt`: accurate to about a minute, or `null` if never used.
+- `revokedAt`: when the key was revoked, or `null` while it works.
+
+## 33. Create an API key
+
+`POST /api/keys` with `Content-Type: application/json`.
+
+```json
+{
+  "name": "GitHub Actions",
+  "role": "operator"
+}
+```
+
+Both fields are required, and no others are allowed. `name` is at most 50
+characters. `role` is `viewer`, `operator` or `admin`.
+
+Response: `201 Created`, the API key shape plus `key`, the full key. This is the
+only response that ever contains it.
+
+Errors: `400`, `401`, `403`, `415`.
+
+## 34. List API keys
+
+`GET /api/keys`
+
+Response: `200 OK`, an array of API key shapes, oldest first, revoked ones
+included.
+
+Errors: `401`, `403`.
+
+## 35. Revoke an API key
+
+`DELETE /api/keys/:id`
+
+The key stops working on its next request. Revoking it again changes nothing.
+
+Response: `204 No Content`.
+
+Errors: `401`, `403`, `404` (no such key in the caller's organization).
+
+The mock has all three routes with the same rules, shapes and errors, kept in
+memory. Its job, schedule, chain and history writes stay open to everyone, so a
+`viewer` key is not refused there.
