@@ -374,9 +374,11 @@ app.use((err, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Spoolify server listening on port ${PORT}`);
   scheduler.start();
   chains.start();
+  // Printed last: the line means startup is over, including chains.start() marking
+  // chains a previous process left running as failed (SPOOL-76).
+  console.log(`Spoolify server listening on port ${PORT}`);
   ensureDefaultEnvironment(environments)
     .catch((err) => console.error(`Could not create the default environment: ${err.message}`))
     .finally(() => startHealthChecks(environments));
