@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { StrictMode, useState } from "react";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 vi.mock("../lib/api.js", () => ({
   cancelJob: vi.fn(),
@@ -50,5 +52,68 @@ describe("OutputViewer", () => {
     await waitFor(() => expect(container.querySelector("[role=tabpanel]").textContent).toContain(content));
     expect(listSpoolFiles).toHaveBeenCalledWith(job.id, "env_test");
     expect(getSpoolFile).toHaveBeenCalledWith(job.id, file.id, "env_test");
+  });
+});
+
+describe("keyboard focus (SPOOL-72)", () => {
+  afterEach(() => cleanup());
+
+  function Page() {
+    const [open, setOpen] = useState(false);
+    return (
+      <EnvironmentContext.Provider value={{ environmentId: "env_test", role: "operator" }}>
+        <button onClick={() => setOpen(true)}>Row</button>
+        {open && <OutputViewer job={baseJob} onJobUpdate={vi.fn()} onClose={() => setOpen(false)} />}
+        <button>Behind</button>
+      </EnvironmentContext.Provider>
+    );
+  }
+
+  // StrictMode as in main.jsx, which runs each effect twice in development.
+  async function open() {
+    getAiStatus.mockResolvedValue({ enabled: true });
+    listSpoolFiles.mockResolvedValue([file, { ...file, id: "2", ddName: "JESJCL" }]);
+    getSpoolFile.mockResolvedValue({ ...file, content: "text" });
+    const user = userEvent.setup();
+    render(<StrictMode><Page /></StrictMode>);
+    await user.tab();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("tab", { name: "JESJCL" });
+    await screen.findByRole("button", { name: "Suggest a fix" });
+    return user;
+  }
+  const focused = () => document.activeElement.textContent;
+
+  it("Tab and Shift+Tab go around inside the dialog", async () => {
+    const user = await open();
+    const order = ["Close", "Explain this job", "Suggest a fix", "JESMSGLG", "JESJCL", "text"];
+    const seen = [];
+    for (let i = 0; i <= order.length; i += 1) {
+      seen.push(focused());
+      await user.tab();
+    }
+    expect(seen).toEqual([...order, "Close"]);
+    await user.tab({ shift: true });
+    await user.tab({ shift: true });
+    expect(focused()).toBe("text");
+  });
+
+  it("Tab comes back in if focus was lost", async () => {
+    const user = await open();
+    document.activeElement.blur();
+    await user.tab();
+    expect(focused()).toBe("Close");
+  });
+
+  it.each([
+    ["Escape", (user) => user.keyboard("{Escape}")],
+    ["Close", (user) => user.click(screen.getByRole("button", { name: "Close" }))],
+    ["the backdrop", (user) => user.click(screen.getByRole("dialog").parentElement)],
+  ])("closing with %s puts focus back on what opened it", async (_label, close) => {
+    const user = await open();
+    await user.tab();
+    await close(user);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(focused()).toBe("Row");
   });
 });
