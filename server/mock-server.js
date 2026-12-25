@@ -280,10 +280,17 @@ function schedule(job) {
 }
 
 // A job in another environment is not found, as on the real server.
-function findJob(req, res, next) {
-  const job = jobs.get(req.params.id);
+// The job the request names, if it is in the request's environment. Any case works, as
+// on the real server (SPOOL-67).
+function requestedJob(req) {
+  const job = jobs.get(req.params.id.toUpperCase());
+  return job?.environmentId === req.environment.id ? job : undefined;
+}
 
-  if (!job || job.environmentId !== req.environment.id) {
+function findJob(req, res, next) {
+  const job = requestedJob(req);
+
+  if (!job) {
     return res.status(404).json({ error: "Job not found" });
   }
 
@@ -545,8 +552,8 @@ app.use(
   createAiRouter(createLlm({ useMock: true }), {
     write: open,
     async loadJob(req) {
-      const job = jobs.get(req.params.id);
-      if (!job || job.environmentId !== req.environment.id) {
+      const job = requestedJob(req);
+      if (!job) {
         throw Object.assign(new Error("Job not found"), { status: 404 });
       }
       // Seed jobs weren't submitted here, so they have no JCL to fix.
