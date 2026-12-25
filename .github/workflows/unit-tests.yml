@@ -1,5 +1,5 @@
 # Runs the server and web `npm test` suites on every pull request (RA-02,
-# PRD NFR-07). Both jobs must be required status checks on `main` so a
+# PRD NFR-07). server-tests and web-tests must be required status checks on `main` so a
 # failing test blocks the merge; see docs/testing.md ("CI"). Browser e2e
 # runs separately in test.yml (web-smoke).
 name: Unit tests
@@ -17,6 +17,33 @@ jobs:
     runs-on: ubuntu-latest
     # NFR-07: the suite must finish in under 5 minutes.
     timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  # The same suite on Postgres (SPOOL-57, docs/database.md).
+  server-tests-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
     defaults:
       run:
         working-directory: server
