@@ -82,8 +82,8 @@ export function createNotificationRouter(store, { currentUser }) {
   const router = express.Router();
 
   // The caller, if they have at least minRole in their own organization.
-  function userWithRole(req, minRole) {
-    const user = currentUser(req);
+  async function userWithRole(req, minRole) {
+    const user = await currentUser(req);
     if (!user) fail(401, "Not logged in");
     if (!user.platformAdmin && !hasRole(user.role, minRole)) {
       fail(403, `This needs the ${minRole} role in your organization`);
@@ -95,23 +95,23 @@ export function createNotificationRouter(store, { currentUser }) {
 
   router.post(
     "/api/notifications",
-    route((req, res) => {
+    route(async (req, res) => {
       // Operators may only make their own targets, so check that before reading the body.
-      const user = userWithRole(req, "operator");
+      const user = await userWithRole(req, "operator");
       const fields = parseNewTarget(readBody(req));
       if (fields.scope === "org" && !isAdmin(user)) {
         fail(403, 'A target with scope "org" needs the admin role in your organization');
       }
-      const target = store.createTarget({ ...fields, orgId: user.orgId, createdBy: user.username });
+      const target = await store.createTarget({ ...fields, orgId: user.orgId, createdBy: user.username });
       res.status(201).json(target);
     })
   );
 
   router.get(
     "/api/notifications",
-    route((req, res) => {
-      const user = userWithRole(req, "operator");
-      res.json(store.listTargets(user.orgId, user.username, isAdmin(user)));
+    route(async (req, res) => {
+      const user = await userWithRole(req, "operator");
+      res.json(await store.listTargets(user.orgId, user.username, isAdmin(user)));
     })
   );
 

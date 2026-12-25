@@ -94,7 +94,7 @@ const server = await listen(app);
 const base = `http://127.0.0.1:${server.address().port}`;
 
 async function loginAs(username, options) {
-  saveUser(username, bcrypt.hashSync(PASSWORD, 4), options);
+  await saveUser(username, bcrypt.hashSync(PASSWORD, 4), options);
   const agent = request.agent(base);
   await agent.post("/api/login").send({ username, password: PASSWORD }).expect(200);
   return agent;
@@ -278,13 +278,13 @@ describe("orgId on rows", () => {
   // environment's organization, whatever the owner's active organization is.
   it("comes from the environment the row was created in, or the default one", async () => {
     const { body: org } = await admin.post("/api/orgs").send({ name: "Row Org" }).expect(201);
-    saveUser("ROWUSER", bcrypt.hashSync(PASSWORD, 4));
+    await saveUser("ROWUSER", bcrypt.hashSync(PASSWORD, 4));
     const jcl = "//ROWJOB JOB (ACCT)\n//S1 EXEC PGM=IEFBR14";
     const job = { id: "ROWJOB-JOB00001", jobId: "JOB00001", name: "ROWJOB", status: "INPUT", returnCode: null };
     const scope = { environmentId: "env_rowenv", orgId: org.id };
 
-    recordSubmitted({ ...job, owner: "ROWUSER" }, jcl, "orgs-test", scope);
-    recordSubmitted({ ...job, owner: "NOUSER" }, jcl, "orgs-test");
+    await recordSubmitted({ ...job, owner: "ROWUSER" }, jcl, "orgs-test", scope);
+    await recordSubmitted({ ...job, owner: "NOUSER" }, jcl, "orgs-test");
     const history = db
       .prepare("SELECT owner, org_id, environment_id FROM job_history WHERE source = 'orgs-test' ORDER BY id")
       .all();
@@ -293,17 +293,17 @@ describe("orgId on rows", () => {
       { owner: "NOUSER", org_id: DEFAULT_ORG_ID, environment_id: "env_default" },
     ]);
 
-    const schedule = insertSchedule({ owner: "ROWUSER", name: "S", jcl, cron: "0 0 * * *", ...scope }, "orgs-test");
+    const schedule = await insertSchedule({ owner: "ROWUSER", name: "S", jcl, cron: "0 0 * * *", ...scope }, "orgs-test");
     expect([schedule.org_id, schedule.environment_id]).toEqual([org.id, "env_rowenv"]);
-    insertChain({ id: "chain-orgs-test", owner: "ROWUSER", steps: [{ name: "A", jcl }], ...scope }, "orgs-test");
+    await insertChain({ id: "chain-orgs-test", owner: "ROWUSER", steps: [{ name: "A", jcl }], ...scope }, "orgs-test");
     expect(db.prepare("SELECT org_id, environment_id FROM chains WHERE id = 'chain-orgs-test'").get()).toEqual({
       org_id: org.id,
       environment_id: "env_rowenv",
     });
   });
 
-  it("can only be set to an organization that exists", () => {
-    expect(() => saveUser("BADORG", "hash", { orgId: "org_missing" })).toThrow(/No organization/);
+  it("can only be set to an organization that exists", async () => {
+    await expect(async () => saveUser("BADORG", "hash", { orgId: "org_missing" })).rejects.toThrow(/No organization/);
   });
 });
 
@@ -342,7 +342,7 @@ describe("migrating an existing install (NFR-01)", () => {
     try {
       const migrated = await import("../lib/db.js");
       expect(migrated.db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
-      expect(migrated.getOrganization(DEFAULT_ORG_ID)).toMatchObject({ id: DEFAULT_ORG_ID, name: "Default", ai_enabled: 0 });
+      expect(await migrated.getOrganization(DEFAULT_ORG_ID)).toMatchObject({ id: DEFAULT_ORG_ID, name: "Default", ai_enabled: 0 });
       for (const [table, rows] of Object.entries(before)) {
         const after = migrated.db.prepare(`SELECT * FROM ${table}`).all();
         // Migration 8 (SPOOL-40) puts them in env_default, the environment the
@@ -451,7 +451,7 @@ describe("background health checks", () => {
       },
     });
 
-    const stop = startHealthChecks(checker, { intervalMs: 10 });
+    const stop = await startHealthChecks(checker, { intervalMs: 10 });
     await vi.waitFor(() => expect(row(down).failed_checks).toBe(MAX_FAILED_CHECKS), { timeout: 2000 });
     await new Promise((resolve) => setTimeout(resolve, 100));
     stop();
@@ -473,7 +473,7 @@ describe("background health checks", () => {
     const key = process.env.SPOOLIFY_SECRET_KEY;
     delete process.env.SPOOLIFY_SECRET_KEY;
     try {
-      const stop = startHealthChecks(store, { intervalMs: 10 });
+      const stop = await startHealthChecks(store, { intervalMs: 10 });
       await new Promise((resolve) => setTimeout(resolve, 100));
       stop();
     } finally {

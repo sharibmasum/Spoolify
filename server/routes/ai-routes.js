@@ -1,4 +1,5 @@
 import express from "express";
+import { asyncHandler } from "../lib/error-handler.js";
 import { explainJob, suggestFix } from "../lib/explain.js";
 import { LlmUnavailableError } from "../lib/llm.js";
 
@@ -21,16 +22,16 @@ export function createAiRouter(llm, { read, write, loadJob, aiEnabled }) {
   const router = express.Router();
 
   // Off for the organization (SPOOL-77): refuse before anything is read or sent.
-  const requireAi = (req, res, next) => {
-    if (aiEnabled(req.environment.orgId)) return next();
+  const requireAi = asyncHandler(async (req, res, next) => {
+    if (await aiEnabled(req.environment.orgId)) return next();
     res.status(403).json({ error: "AI assist is off for this organization. An admin can turn it on." });
-  };
+  });
 
   // Whether to offer AI assist in this environment, and which model answers. Never the API key (NFR-06).
-  router.get("/api/ai/status", read, (req, res) => {
+  router.get("/api/ai/status", read, asyncHandler(async (req, res) => {
     const status = llm.status();
-    res.json({ ...status, enabled: status.enabled && aiEnabled(req.environment.orgId) });
-  });
+    res.json({ ...status, enabled: status.enabled && (await aiEnabled(req.environment.orgId)) });
+  }));
 
   // Loads a finished job and answers with run({ job, files, jcl }). Every AI
   // failure becomes 503 "No AI suggestion available." (NFR-04).

@@ -122,14 +122,14 @@ async function startReal() {
   });
 
   const [{ default: bcrypt }, { saveUser, getEnvironment, setOrganizationAi }] = await Promise.all([import("bcryptjs"), import("../lib/db.js")]);
-  saveUser("OPER", bcrypt.hashSync("explain-pass-1", 4));
-  saveUser("VIEWR", bcrypt.hashSync("explain-pass-2", 4), { role: "viewer" });
-  setOrganizationAi("org_default", true); // off by default (SPOOL-77)
+  await saveUser("OPER", bcrypt.hashSync("explain-pass-1", 4));
+  await saveUser("VIEWR", bcrypt.hashSync("explain-pass-2", 4), { role: "viewer" });
+  await setOrganizationAi("org_default", true); // off by default (SPOOL-77)
   await import("../index.js");
 
   for (let tries = 0; ; tries += 1) {
     try {
-      if ((await fetch(`${realUrl}/api/health`)).ok && getEnvironment("env_default")) break;
+      if ((await fetch(`${realUrl}/api/health`)).ok && (await getEnvironment("env_default"))) break;
     } catch {
       // not listening yet
     }
@@ -515,7 +515,7 @@ describe("the organization's AI switch (SPOOL-77)", () => {
     zosmf.jobs.set(jobid, { jobname: "SWITCH", jobid, owner: "Z99999", status: "OUTPUT", retcode: "CC 0008" });
     expect(await status(realUrl, cookies.oper)).toMatchObject({ enabled: true, provider: "anthropic" });
 
-    setOrganizationAi("org_default", false);
+    await setOrganizationAi("org_default", false);
     try {
       GetJobs.getStatus.mockClear();
       expect(await status(realUrl, cookies.oper)).toMatchObject({ enabled: false, provider: "anthropic" });
@@ -527,7 +527,7 @@ describe("the organization's AI switch (SPOOL-77)", () => {
       expect(GetJobs.getStatus).not.toHaveBeenCalled();
       expect(llmRequests).toHaveLength(0);
     } finally {
-      setOrganizationAi("org_default", true);
+      await setOrganizationAi("org_default", true);
     }
     expect((await explain(realUrl, `SWITCH-${jobid}`, cookies.oper)).status).toBe(200);
   });

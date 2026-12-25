@@ -1,6 +1,7 @@
 import express from "express";
 import { listHistoryForSchedule } from "../lib/db.js";
 import { defaultEnvironment } from "../lib/environment-scope.js";
+import { asyncHandler } from "../lib/error-handler.js";
 import { JOB_STATEMENT_ERROR, jobNameOf } from "../lib/jcl.js";
 import { cronError, ScheduleError } from "../lib/scheduler.js";
 
@@ -44,14 +45,15 @@ function parseId(req) {
   return Number(req.params.id);
 }
 
-const route = (handler) => (req, res) => {
-  try {
-    handler(req, res);
-  } catch (err) {
-    if (!(err instanceof ScheduleError)) throw err;
-    res.status(err.status).json({ error: err.message });
-  }
-};
+const route = (handler) =>
+  asyncHandler(async (req, res) => {
+    try {
+      await handler(req, res);
+    } catch (err) {
+      if (!(err instanceof ScheduleError)) throw err;
+      res.status(err.status).json({ error: err.message });
+    }
+  });
 
 function requireJson(req) {
   if (!req.is("application/json")) throw new ScheduleError(415, "Content-Type must be application/json");
@@ -68,55 +70,55 @@ export function createScheduleRouter(scheduler, source, { read = defaultEnvironm
   router.post(
     "/api/schedules",
     write,
-    route((req, res) => {
+    route(async (req, res) => {
       requireJson(req);
       const { id: environmentId, orgId } = req.environment;
-      const schedule = scheduler.create({ ...parseCreate(req.body), owner: req.username ?? null, environmentId, orgId });
+      const schedule = await scheduler.create({ ...parseCreate(req.body), owner: req.username ?? null, environmentId, orgId });
       res.status(201).location(`/api/schedules/${schedule.id}`).json(schedule);
     })
   );
 
-  router.get("/api/schedules", read, (req, res) => {
-    res.json(scheduler.list(req.environment.id));
-  });
+  router.get("/api/schedules", read, route(async (req, res) => {
+    res.json(await scheduler.list(req.environment.id));
+  }));
 
   router.get(
     "/api/schedules/:id",
     read,
-    route((req, res) => {
-      res.json(scheduler.get(parseId(req), req.environment.id));
+    route(async (req, res) => {
+      res.json(await scheduler.get(parseId(req), req.environment.id));
     })
   );
 
   router.get(
     "/api/schedules/:id/history",
     read,
-    route((req, res) => {
+    route(async (req, res) => {
       const id = parseId(req);
-      scheduler.get(id, req.environment.id); // 404 for an unknown schedule
-      res.json(listHistoryForSchedule(id, source));
+      await scheduler.get(id, req.environment.id); // 404 for an unknown schedule
+      res.json(await listHistoryForSchedule(id, source));
     })
   );
 
   router.patch(
     "/api/schedules/:id",
     write,
-    route((req, res) => {
+    route(async (req, res) => {
       requireJson(req);
       const id = parseId(req);
       const keys = Object.keys(req.body ?? {});
       if (keys.length !== 1 || typeof req.body.enabled !== "boolean") {
         throw new ScheduleError(400, "Body must be { \"enabled\": true } or { \"enabled\": false }");
       }
-      res.json(scheduler.setEnabled(id, req.body.enabled, req.environment.id));
+      res.json(await scheduler.setEnabled(id, req.body.enabled, req.environment.id));
     })
   );
 
   router.delete(
     "/api/schedules/:id",
     write,
-    route((req, res) => {
-      scheduler.remove(parseId(req), req.environment.id);
+    route(async (req, res) => {
+      await scheduler.remove(parseId(req), req.environment.id);
       res.status(204).end();
     })
   );

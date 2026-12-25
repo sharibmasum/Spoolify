@@ -19,11 +19,11 @@ const org = (letter) => ({
 export const ORG_A = org("a");
 export const ORG_B = org("b");
 
-export function seedTwoOrgs() {
+export async function seedTwoOrgs() {
   const hash = bcrypt.hashSync(PASSWORD, 4);
   for (const { id, environmentId, host, ...users } of [ORG_A, ORG_B]) {
-    insertOrganization({ id, name: id });
-    insertEnvironment({
+    await insertOrganization({ id, name: id });
+    await insertEnvironment({
       id: environmentId,
       orgId: id,
       name: "main",
@@ -32,6 +32,6 @@ export function seedTwoOrgs() {
       status: "healthy",
       checkedAt: new Date().toISOString(),
     });
-    for (const role of ["admin", "operator", "viewer"]) saveUser(users[role], hash, { orgId: id, role });
+    for (const role of ["admin", "operator", "viewer"]) await saveUser(users[role], hash, { orgId: id, role });
   }
 }

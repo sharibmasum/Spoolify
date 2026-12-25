@@ -5,7 +5,7 @@ import { mockJobs } from "../web/src/lib/mockJobs.js";
 import { createAiRouter } from "./routes/ai-routes.js";
 import { createChainRouter } from "./routes/chain-routes.js";
 import { DEFAULT_ENVIRONMENT_ID, DEFAULT_ORG_ID, recordStatus, recordSubmitted } from "./lib/db.js";
-import { handleError } from "./lib/error-handler.js";
+import { asyncHandler, handleError } from "./lib/error-handler.js";
 import { createEnvironmentScope } from "./lib/environment-scope.js";
 import { EnvironmentError } from "./lib/environments.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
@@ -387,7 +387,7 @@ class SubmitError extends Error {}
 // The one submit path: POST /api/jobs, the scheduler and job chains all call this.
 // tags say where the job runs (environmentId, orgId) and what submitted it; see
 // recordSubmitted. Throws SubmitError (a 400) for bad input.
-function submitJcl({ jcl, owner = "SHARIB", mockResult = "CC 0000" }, tags) {
+async function submitJcl({ jcl, owner = "SHARIB", mockResult = "CC 0000" }, tags) {
   const name = jobNameOf(jcl);
   if (!name) throw new SubmitError(JOB_STATEMENT_ERROR);
 
@@ -416,7 +416,7 @@ function submitJcl({ jcl, owner = "SHARIB", mockResult = "CC 0000" }, tags) {
 
   broadcast(job);
   schedule(job);
-  recordSubmitted(job, jcl, HISTORY_SOURCE, tags);
+  await recordSubmitted(job, jcl, HISTORY_SOURCE, tags);
   return job;
 }
 
@@ -448,7 +448,7 @@ app.use(
   })
 );
 
-app.post("/api/jobs", open, (req, res) => {
+app.post("/api/jobs", open, asyncHandler(async (req, res) => {
   if (!req.is("application/json")) {
     return res.status(415).json({
       error: "Content-Type must be application/json",
@@ -458,7 +458,7 @@ app.post("/api/jobs", open, (req, res) => {
   let job;
   try {
     const callbackUrl = parseCallbackUrl(req.body.callbackUrl);
-    job = submitJcl(req.body, { environmentId: req.environment.id, orgId: req.environment.orgId });
+    job = await submitJcl(req.body, { environmentId: req.environment.id, orgId: req.environment.orgId });
     if (callbackUrl) callbacks.set(job.id, callbackUrl);
   } catch (error) {
     if (!(error instanceof SubmitError || error instanceof EnvironmentError)) throw error;
@@ -466,7 +466,7 @@ app.post("/api/jobs", open, (req, res) => {
   }
 
   res.location(`/api/jobs/${job.id}`).status(201).json(job);
-});
+}));
 
 app.get("/api/jobs", open, (req, res) => {
   // environmentId is read by the environment scope.
@@ -536,7 +536,7 @@ app.get("/api/datasets/:name/members/:member", operator, validateDatasetPath, (r
   res.json({ name, member, content });
 });
 
-app.delete("/api/jobs/:id", open, findJob, (req, res) => {
+app.delete("/api/jobs/:id", open, findJob, asyncHandler(async (req, res) => {
   const { job } = req;
 
   if (job.status === "OUTPUT") {
@@ -549,10 +549,10 @@ app.delete("/api/jobs/:id", open, findJob, (req, res) => {
   job.returnCode = "CANCELED";
 
   broadcast(job);
+  await recordStatus(job, HISTORY_SOURCE);
   res.status(204).end();
-  recordStatus(job, HISTORY_SOURCE);
   sendCallbacks();
-});
+}));
 
 // The built-in mock LLM, so AI assist works with no .env; a real LLM_API_KEY uses the real provider.
 app.use(
@@ -577,12 +577,12 @@ app.use((req, res) => {
 
 app.use(handleError);
 
-app.listen(port, () => {
+app.listen(port, async () => {
   console.log(`Mock server running at http://localhost:${port}`);
 
   for (const job of jobs.values()) {
     schedule(job);
   }
-  scheduler.start();
-  chains.start();
+  await scheduler.start();
+  await chains.start();
 });

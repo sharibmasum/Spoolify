@@ -6,6 +6,13 @@ const BODY_ERRORS = {
   "entity.too.large": "Request body exceeds 1 MiB",
 };
 
+// Express 4 doesn't catch a rejected async handler or middleware, so each one is wrapped
+// in this: the error then reaches handleError instead of crashing the server.
+export const asyncHandler = (handler) => (req, res, next) =>
+  Promise.resolve()
+    .then(() => handler(req, res, next))
+    .catch(next);
+
 // Express tells error handlers apart by their four arguments.
 export function handleError(err, req, res, next) {
   if (res.headersSent) return next(err);

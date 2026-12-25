@@ -183,36 +183,36 @@ describe("a job finishing (lib/db.js onJobFinished)", () => {
     return seen;
   }
 
-  it("reports a job once, when it reaches OUTPUT, with its organization and Spoolify owner", () => {
+  it("reports a job once, when it reaches OUTPUT, with its organization and Spoolify owner", async () => {
     const source = newSource();
     const seen = listen();
     const submitted = job("NIGHTLY");
-    recordSubmitted(submitted, JCL("NIGHTLY"), source, SCOPE);
+    await recordSubmitted(submitted, JCL("NIGHTLY"), source, SCOPE);
     // The history row's owner is the Spoolify user who submitted it.
     const row = job("OWNED", { id: "OWNED-JOB2", jobId: "JOB2", owner: "MELINA" });
-    recordSubmitted(row, JCL("OWNED"), source, SCOPE);
+    await recordSubmitted(row, JCL("OWNED"), source, SCOPE);
 
-    recordStatus({ ...submitted, status: "ACTIVE" }, source);
+    await recordStatus({ ...submitted, status: "ACTIVE" }, source);
     expect(seen).toEqual([]);
 
-    recordStatus({ ...row, status: "OUTPUT", returnCode: "CC 0008" }, source);
+    await recordStatus({ ...row, status: "OUTPUT", returnCode: "CC 0008" }, source);
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({ orgId: DEFAULT_ORG_ID, owner: "MELINA", job: { id: "OWNED-JOB2", status: "OUTPUT", returnCode: "CC 0008" } });
 
     // Looking at the finished job again (stream, GET /api/jobs, chain polling) reports nothing more.
-    recordStatus({ ...row, status: "OUTPUT", returnCode: "CC 0008" }, source);
-    recordStatus([{ ...row, status: "OUTPUT", returnCode: "CC 0008" }], source);
+    await recordStatus({ ...row, status: "OUTPUT", returnCode: "CC 0008" }, source);
+    await recordStatus([{ ...row, status: "OUTPUT", returnCode: "CC 0008" }], source);
     expect(seen).toHaveLength(1);
   });
 
-  it("reports every job of a batch that finishes, and none that were not submitted through Spoolify", () => {
+  it("reports every job of a batch that finishes, and none that were not submitted through Spoolify", async () => {
     const source = newSource();
     const seen = listen();
     const a = job("A", { id: "A-JOB1" });
     const b = job("B", { id: "B-JOB2", jobId: "JOB2" });
-    recordSubmitted(a, JCL("A"), source, SCOPE);
-    recordSubmitted(b, JCL("B"), source, SCOPE);
-    recordStatus(
+    await recordSubmitted(a, JCL("A"), source, SCOPE);
+    await recordSubmitted(b, JCL("B"), source, SCOPE);
+    await recordStatus(
       [
         { ...a, status: "OUTPUT", returnCode: "CC 0000" },
         { ...b, status: "OUTPUT", returnCode: "ABEND S0C7" },
@@ -223,38 +223,38 @@ describe("a job finishing (lib/db.js onJobFinished)", () => {
     expect(seen.map((entry) => entry.job.id)).toEqual(["A-JOB1", "B-JOB2"]);
   });
 
-  it("reports the environment's organization, and keeps two environments' same job ID apart", () => {
+  it("reports the environment's organization, and keeps two environments' same job ID apart", async () => {
     const source = newSource();
     const seen = listen();
     const j = job("TWIN");
-    recordSubmitted(j, JCL("TWIN"), source, { environmentId: "env_a", orgId: DEFAULT_ORG_ID });
-    recordSubmitted(j, JCL("TWIN"), source, { environmentId: "env_b", orgId: DEFAULT_ORG_ID });
-    recordStatus({ ...j, status: "OUTPUT", returnCode: "CC 0008", environmentId: "env_b" }, source);
+    await recordSubmitted(j, JCL("TWIN"), source, { environmentId: "env_a", orgId: DEFAULT_ORG_ID });
+    await recordSubmitted(j, JCL("TWIN"), source, { environmentId: "env_b", orgId: DEFAULT_ORG_ID });
+    await recordStatus({ ...j, status: "OUTPUT", returnCode: "CC 0008", environmentId: "env_b" }, source);
     expect(seen).toHaveLength(1);
-    recordStatus({ ...j, status: "OUTPUT", returnCode: "CC 0008", environmentId: "env_a" }, source);
+    await recordStatus({ ...j, status: "OUTPUT", returnCode: "CC 0008", environmentId: "env_a" }, source);
     expect(seen).toHaveLength(2);
   });
 
-  it("a listener that throws cannot break saving the status or the other listeners", () => {
+  it("a listener that throws cannot break saving the status or the other listeners", async () => {
     const source = newSource();
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     unsubscribe.push(onJobFinished(() => { throw new Error("listener bug"); }));
     const seen = listen();
     const j = job("SAFE");
-    recordSubmitted(j, JCL("SAFE"), source, SCOPE);
-    expect(() => recordStatus({ ...j, status: "OUTPUT", returnCode: "CC 0008" }, source)).not.toThrow();
+    await recordSubmitted(j, JCL("SAFE"), source, SCOPE);
+    await recordStatus({ ...j, status: "OUTPUT", returnCode: "CC 0008" }, source);
     expect(seen).toHaveLength(1);
     expect(error).toHaveBeenCalledWith("Job finished listener failed: listener bug");
   });
 
-  it("stops reporting once the listener is removed", () => {
+  it("stops reporting once the listener is removed", async () => {
     const source = newSource();
     const seen = [];
     const remove = onJobFinished((entry) => seen.push(entry));
     remove();
     const j = job("GONE");
-    recordSubmitted(j, JCL("GONE"), source, SCOPE);
-    recordStatus({ ...j, status: "OUTPUT", returnCode: "CC 0008" }, source);
+    await recordSubmitted(j, JCL("GONE"), source, SCOPE);
+    await recordStatus({ ...j, status: "OUTPUT", returnCode: "CC 0008" }, source);
     expect(seen).toEqual([]);
   });
 });
@@ -278,7 +278,7 @@ describe("a chain ending (jobChains.js onFinished)", () => {
     const onFinished = vi.fn();
     const chains = runner({}, onFinished);
     const done = finishedChain(onFinished);
-    const started = chains.create({ owner: "MELINA", steps: steps("BUILD", "DEPLOY"), ...SCOPE });
+    const started = await chains.create({ owner: "MELINA", steps: steps("BUILD", "DEPLOY"), ...SCOPE });
     const [chain, orgId] = await done;
     expect(orgId).toBe(DEFAULT_ORG_ID);
     expect(chain).toMatchObject({ id: started.id, status: "succeeded", owner: "MELINA" });
@@ -291,7 +291,7 @@ describe("a chain ending (jobChains.js onFinished)", () => {
     const onFinished = vi.fn();
     const chains = runner({ 1: "CC 0008" }, onFinished);
     const done = finishedChain(onFinished);
-    chains.create({ owner: "MELINA", steps: steps("BUILD", "DEPLOY", "NEVER"), ...SCOPE });
+    await chains.create({ owner: "MELINA", steps: steps("BUILD", "DEPLOY", "NEVER"), ...SCOPE });
     const [chain] = await done;
     expect(chain).toMatchObject({ status: "failed", error: "Step 2 ended with CC 0008" });
     expect(chain.steps.map((step) => step.state)).toEqual(["succeeded", "failed", "skipped"]);
@@ -308,7 +308,7 @@ describe("a chain ending (jobChains.js onFinished)", () => {
       onFinished,
     });
     const done = finishedChain(onFinished);
-    chains.create({ owner: "MELINA", steps: steps("BUILD"), ...SCOPE });
+    await chains.create({ owner: "MELINA", steps: steps("BUILD"), ...SCOPE });
     const [chain] = await done;
     expect(chain).toMatchObject({ status: "failed", error: "Step 1 failed: mainframe login rejected" });
   });
@@ -323,9 +323,9 @@ describe("a chain ending (jobChains.js onFinished)", () => {
       pollMs: 5,
       onFinished,
     });
-    const started = chains.create({ owner: "MELINA", steps: steps("HELD", "NEXT"), ...SCOPE });
+    const started = await chains.create({ owner: "MELINA", steps: steps("HELD", "NEXT"), ...SCOPE });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    chains.cancel(started.id, SCOPE.environmentId);
+    await chains.cancel(started.id, SCOPE.environmentId);
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(onFinished).not.toHaveBeenCalled();
   });
@@ -333,8 +333,8 @@ describe("a chain ending (jobChains.js onFinished)", () => {
   it("a listener that throws cannot break the chain", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const chains = runner({}, () => { throw new Error("listener bug"); });
-    const started = chains.create({ owner: "MELINA", steps: steps("BUILD"), ...SCOPE });
-    await vi.waitFor(() => expect(chains.get(started.id, SCOPE.environmentId).status).toBe("succeeded"));
+    const started = await chains.create({ owner: "MELINA", steps: steps("BUILD"), ...SCOPE });
+    await vi.waitFor(async () => expect((await chains.get(started.id, SCOPE.environmentId)).status).toBe("succeeded"));
     expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/finish listener failed: listener bug/));
   });
 });
@@ -350,7 +350,7 @@ describe("a schedule that can't submit (scheduler.js onFailed)", () => {
   it("reports a fire whose submit failed, with the schedule's error and organization", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const onFailed = vi.fn();
-    const created = scheduler(async () => { throw new Error("Mainframe connection is not configured"); }, onFailed).create(oneOff());
+    const created = await scheduler(async () => { throw new Error("Mainframe connection is not configured"); }, onFailed).create(oneOff());
     await vi.waitFor(() => expect(onFailed).toHaveBeenCalledTimes(1), { timeout: 2000 });
     const [schedule, orgId] = onFailed.mock.calls[0];
     expect(orgId).toBe(DEFAULT_ORG_ID);
@@ -362,7 +362,7 @@ describe("a schedule that can't submit (scheduler.js onFailed)", () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const onFailed = vi.fn();
     const submit = vi.fn(async () => ({ id: "NIGHTLY-JOB1" }));
-    scheduler(submit, onFailed).create(oneOff());
+    await scheduler(submit, onFailed).create(oneOff());
     await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1), { timeout: 2000 });
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(onFailed).not.toHaveBeenCalled();
@@ -371,7 +371,7 @@ describe("a schedule that can't submit (scheduler.js onFailed)", () => {
   it("a listener that throws cannot stop the schedule from recording its error", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const s = scheduler(async () => { throw new Error("nope"); }, () => { throw new Error("listener bug"); });
-    const created = s.create(oneOff());
-    await vi.waitFor(() => expect(s.get(created.id, SCOPE.environmentId).lastError).toBe("nope"), { timeout: 2000 });
+    const created = await s.create(oneOff());
+    await vi.waitFor(async () => expect((await s.get(created.id, SCOPE.environmentId)).lastError).toBe("nope"), { timeout: 2000 });
   });
 });

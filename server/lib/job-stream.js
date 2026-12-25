@@ -151,7 +151,7 @@ export function createEnvironmentStreams({ source = HISTORY_SOURCE } = {}) {
       streams.set(
         environmentId,
         createJobStream({
-          getJobs: () => GetJobs.getJobsByParameters(buildSession(environmentId), {}),
+          getJobs: async () => GetJobs.getJobsByParameters(await buildSession(environmentId), {}),
           mapJob: (job) => toApiJob(job, environmentId),
           record: (job) => recordStatus(job, source),
         })

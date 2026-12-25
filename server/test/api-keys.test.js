@@ -76,8 +76,8 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${port}`;
   Object.assign(process.env, { PORT: String(port), SPOOLIFY_SECRET_KEY: "ab".repeat(32) });
   for (const key of Object.keys(process.env)) if (key.startsWith("MAINFRAME_")) delete process.env[key];
-  seedTwoOrgs();
-  saveUser("ROOT", bcrypt.hashSync(PASSWORD, 4), { platformAdmin: true, role: "viewer" });
+  await seedTwoOrgs();
+  await saveUser("ROOT", bcrypt.hashSync(PASSWORD, 4), { platformAdmin: true, role: "viewer" });
   await import("../index.js");
 
   const mockPort = await freePort();

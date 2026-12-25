@@ -72,6 +72,9 @@ export function createScheduler({ source, submit, onFailed }) {
   const armed = new Map(); // schedule id -> { stop() }
 
   async function fire(row, task) {
+    // It may have been paused or deleted at the moment it was being armed.
+    if (!(await getSchedule(row.id, source))?.enabled) return;
+
     const firedAt = new Date().toISOString();
     const done = { last_run_at: firedAt };
     if (row.run_at) Object.assign(done, { enabled: 0, next_run_at: null });
@@ -98,30 +101,34 @@ export function createScheduler({ source, submit, onFailed }) {
 
     if (row.run_at) armed.delete(row.id);
     // The schedule may have been deleted while the submit was in flight.
-    if (getSchedule(row.id, source)) updateSchedule(row.id, done);
+    if (await getSchedule(row.id, source)) await updateSchedule(row.id, done);
   }
+
+  // A timer can't handle a rejection, and an unhandled one would stop the server.
+  const fireNow = (row, task) =>
+    fire(row, task).catch((err) => console.error(`Schedule ${row.id} (${row.name}) failed: ${err.message}`));
 
   function armOneOff(row) {
     let timer;
     const wait = () => {
       const delay = Date.parse(row.run_at) - Date.now();
-      timer = delay > MAX_TIMEOUT_MS ? setTimeout(wait, MAX_TIMEOUT_MS) : setTimeout(() => fire(row), Math.max(delay, 0));
+      timer = delay > MAX_TIMEOUT_MS ? setTimeout(wait, MAX_TIMEOUT_MS) : setTimeout(() => fireNow(row), Math.max(delay, 0));
     };
     wait();
     armed.set(row.id, { stop: () => clearTimeout(timer) });
-    updateSchedule(row.id, { next_run_at: row.run_at });
+    return row.run_at;
   }
 
   function armCron(row) {
-    const task = cron.schedule(row.cron_expression, () => fire(row, task), { noOverlap: true });
+    const task = cron.schedule(row.cron_expression, () => fireNow(row, task), { noOverlap: true });
     armed.set(row.id, task);
-    updateSchedule(row.id, { next_run_at: task.getNextRun()?.toISOString() ?? null });
+    return task.getNextRun()?.toISOString() ?? null;
   }
 
-  function arm(row) {
+  async function arm(row) {
     disarm(row.id);
-    if (row.cron_expression) armCron(row);
-    else armOneOff(row);
+    const nextRunAt = row.cron_expression ? armCron(row) : armOneOff(row);
+    await updateSchedule(row.id, { next_run_at: nextRunAt });
   }
 
   function disarm(id) {
@@ -130,54 +137,54 @@ export function createScheduler({ source, submit, onFailed }) {
   }
 
   // A schedule in another environment is not found, as if it didn't exist.
-  function find(id, environmentId) {
-    const row = Number.isSafeInteger(id) ? getSchedule(id, source) : null;
+  async function find(id, environmentId) {
+    const row = Number.isSafeInteger(id) ? await getSchedule(id, source) : null;
     if (!row || row.environment_id !== environmentId) throw new ScheduleError(404, "Schedule not found");
     return row;
   }
 
   return {
-    start() {
-      const rows = listEnabledSchedules(source);
-      for (const row of rows) arm(row);
+    async start() {
+      const rows = await listEnabledSchedules(source);
+      for (const row of rows) await arm(row);
       console.log(`Scheduler armed ${rows.length} schedule(s) (time zone ${TIMEZONE})`);
     },
 
     // input is validated by the router: { owner, name, jcl, cron } or { owner, name,
     // jcl, runAt }, plus the environmentId and orgId the request was scoped to.
-    create(input) {
-      const row = insertSchedule(input, source);
-      arm(row);
-      return toApiSchedule(getSchedule(row.id, source));
+    async create(input) {
+      const row = await insertSchedule(input, source);
+      await arm(row);
+      return toApiSchedule(await getSchedule(row.id, source));
     },
 
-    list(environmentId) {
-      return listSchedules(source, environmentId).map(toApiSchedule);
+    async list(environmentId) {
+      return (await listSchedules(source, environmentId)).map(toApiSchedule);
     },
 
-    get(id, environmentId) {
-      return toApiSchedule(find(id, environmentId));
+    async get(id, environmentId) {
+      return toApiSchedule(await find(id, environmentId));
     },
 
-    setEnabled(id, enabled, environmentId) {
-      const row = find(id, environmentId);
+    async setEnabled(id, enabled, environmentId) {
+      const row = await find(id, environmentId);
       if (enabled && row.run_at && Date.parse(row.run_at) <= Date.now()) {
         throw new ScheduleError(409, "This one-off schedule's runAt has passed; create a new schedule instead");
       }
       if (enabled) {
-        updateSchedule(id, { enabled: 1 });
-        arm({ ...row, enabled: 1 });
+        await updateSchedule(id, { enabled: 1 });
+        await arm({ ...row, enabled: 1 });
       } else {
         disarm(id);
-        updateSchedule(id, { enabled: 0, next_run_at: null });
+        await updateSchedule(id, { enabled: 0, next_run_at: null });
       }
-      return toApiSchedule(getSchedule(id, source));
+      return toApiSchedule(await getSchedule(id, source));
     },
 
-    remove(id, environmentId) {
-      find(id, environmentId);
+    async remove(id, environmentId) {
+      await find(id, environmentId);
       disarm(id);
-      deleteSchedule(id, source);
+      await deleteSchedule(id, source);
     },
   };
 }

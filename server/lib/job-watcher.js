@@ -56,7 +56,7 @@ export function createJobWatcher({ listUnfinished, look, watchMs = watchInterval
   async function check() {
     const since = new Date(Date.now() - WATCH_FOR_MS).toISOString();
     const byEnvironment = new Map();
-    for (const row of listUnfinished(since)) {
+    for (const row of await listUnfinished(since)) {
       if (gone.has(row.id) || rejected.has(row.environment_id)) continue;
       if (!byEnvironment.has(row.environment_id)) byEnvironment.set(row.environment_id, []);
       byEnvironment.get(row.environment_id).push(row);

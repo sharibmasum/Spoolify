@@ -84,31 +84,31 @@ const route = (handler) => async (req, res) => {
 export function createOrgRouter(store, { currentUser }) {
   const router = express.Router();
 
-  function requireUser(req) {
-    const user = currentUser(req);
+  async function requireUser(req) {
+    const user = await currentUser(req);
     if (!user) fail(401, "Not logged in");
     return user;
   }
 
-  function requirePlatformAdmin(req) {
-    const user = requireUser(req);
+  async function requirePlatformAdmin(req) {
+    const user = await requireUser(req);
     if (!user.platformAdmin) fail(403, "Only a platform admin can do this");
     return user;
   }
 
   // The organization in the path, if the user may see it.
-  function visibleOrg(req, user) {
+  async function visibleOrg(req, user) {
     const { id } = req.params;
     const visible = ORG_ID.test(id) && (user.platformAdmin || Object.hasOwn(user.roles, id));
-    const org = visible ? store.getOrganization(id) : null;
+    const org = visible ? await store.getOrganization(id) : null;
     if (!org) fail(404, "Organization not found");
     return org;
   }
 
   // The organization in the path, if the user has at least minRole in it.
-  function orgWithRole(req, minRole) {
-    const user = requireUser(req);
-    const org = visibleOrg(req, user);
+  async function orgWithRole(req, minRole) {
+    const user = await requireUser(req);
+    const org = await visibleOrg(req, user);
     if (!user.platformAdmin && !hasRole(user.roles[org.id], minRole)) {
       fail(403, `This needs the ${minRole} role in this organization`);
     }
@@ -117,54 +117,54 @@ export function createOrgRouter(store, { currentUser }) {
 
   router.get(
     "/api/orgs",
-    route((req, res) => {
-      const user = requireUser(req);
+    route(async (req, res) => {
+      const user = await requireUser(req);
       const organizations = user.platformAdmin
-        ? store.listOrganizations()
-        : Object.keys(user.roles).map((id) => store.getOrganization(id)).filter(Boolean);
+        ? await store.listOrganizations()
+        : (await Promise.all(Object.keys(user.roles).map((id) => store.getOrganization(id)))).filter(Boolean);
       res.json(organizations.map((org) => ({ ...org, role: user.roles[org.id] ?? null })));
     })
   );
 
   router.post(
     "/api/orgs",
-    route((req, res) => {
-      requirePlatformAdmin(req);
+    route(async (req, res) => {
+      await requirePlatformAdmin(req);
       const name = parseName(readBody(req, ORG_FIELDS).name, 100);
-      const org = store.createOrganization(name);
+      const org = await store.createOrganization(name);
       res.status(201).location(`/api/orgs/${org.id}`).json(org);
     })
   );
 
   router.get(
     "/api/orgs/:id",
-    route((req, res) => {
-      res.json(visibleOrg(req, requireUser(req)));
+    route(async (req, res) => {
+      res.json(await visibleOrg(req, await requireUser(req)));
     })
   );
 
   router.patch(
     "/api/orgs/:id",
-    route((req, res) => {
-      const org = orgWithRole(req, "admin");
+    route(async (req, res) => {
+      const org = await orgWithRole(req, "admin");
       const { aiEnabled } = readBody(req, ORG_SETTINGS);
       if (typeof aiEnabled !== "boolean") fail(400, "aiEnabled must be true or false");
-      res.json(store.setAiEnabled(org.id, aiEnabled));
+      res.json(await store.setAiEnabled(org.id, aiEnabled));
     })
   );
 
   router.get(
     "/api/orgs/:id/environments",
-    route((req, res) => {
-      const org = visibleOrg(req, requireUser(req));
-      res.json(store.listEnvironments(org.id));
+    route(async (req, res) => {
+      const org = await visibleOrg(req, await requireUser(req));
+      res.json(await store.listEnvironments(org.id));
     })
   );
 
   router.post(
     "/api/orgs/:id/environments",
     route(async (req, res) => {
-      const org = orgWithRole(req, "admin");
+      const org = await orgWithRole(req, "admin");
       const environment = await store.createEnvironment(org.id, parseEnvironment(readBody(req, ENVIRONMENT_FIELDS)));
       res.status(201).json(environment);
     })

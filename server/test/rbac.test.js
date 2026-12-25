@@ -68,7 +68,7 @@ async function startRealServer() {
 
 // Sets up the user in the shared database file and returns a cookie for them.
 async function loginAs(username, options) {
-  saveUser(username, bcrypt.hashSync(PASSWORD, 4), options);
+  await saveUser(username, bcrypt.hashSync(PASSWORD, 4), options);
   const res = await fetch(`${base}/api/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -193,8 +193,8 @@ describe("an admin", () => {
   });
 
   it("gets 404 for a user who isn't in the organization, and 400 for a bad body", async () => {
-    insertOrganization({ id: "org_elsewhere", name: "Elsewhere" });
-    saveUser("OUTSIDER", bcrypt.hashSync(PASSWORD, 4), { orgId: "org_elsewhere" });
+    await insertOrganization({ id: "org_elsewhere", name: "Elsewhere" });
+    await saveUser("OUTSIDER", bcrypt.hashSync(PASSWORD, 4), { orgId: "org_elsewhere" });
     expect((await call(admin, "PATCH", "/api/users/OUTSIDER", { role: "viewer" })).status).toBe(404);
     expect((await call(admin, "PATCH", "/api/users/NOBODY", { role: "viewer" })).status).toBe(404);
     expect((await call(admin, "PATCH", "/api/users/VIEW1", { role: "owner" })).status).toBe(400);
@@ -217,14 +217,14 @@ describe("roles are per organization", () => {
   let split;
 
   beforeAll(async () => {
-    insertOrganization({ id: "org_a", name: "A" });
-    insertOrganization({ id: "org_b", name: "B" });
-    saveUser("SPLIT", bcrypt.hashSync(PASSWORD, 4), { orgId: "org_b", role: "viewer" });
+    await insertOrganization({ id: "org_a", name: "A" });
+    await insertOrganization({ id: "org_b", name: "B" });
+    await saveUser("SPLIT", bcrypt.hashSync(PASSWORD, 4), { orgId: "org_b", role: "viewer" });
     split = await loginAs("SPLIT", { orgId: "org_a", role: "admin" });
-    saveUser("BMEMBER", bcrypt.hashSync(PASSWORD, 4), { orgId: "org_b" });
+    await saveUser("BMEMBER", bcrypt.hashSync(PASSWORD, 4), { orgId: "org_b" });
     // Job and history routes act in an environment (SPOOL-40), so org B needs
     // one. Its credentials are never read: the role check comes first.
-    insertEnvironment({
+    await insertEnvironment({
       id: "env_bonly",
       orgId: "org_b",
       name: "b-only",
@@ -247,7 +247,7 @@ describe("roles are per organization", () => {
   });
 
   it("acting in org B, the same user is only a viewer", async () => {
-    saveUser("SPLIT", bcrypt.hashSync(PASSWORD, 4), { orgId: "org_b" });
+    await saveUser("SPLIT", bcrypt.hashSync(PASSWORD, 4), { orgId: "org_b" });
     expect(await (await call(split, "GET", "/api/me")).json()).toEqual({ username: "SPLIT", orgId: "org_b", role: "viewer" });
     expect((await call(split, "POST", "/api/jobs", { jcl: JCL })).status).toBe(403);
     expect((await call(split, "DELETE", "/api/history/1")).status).toBe(403);

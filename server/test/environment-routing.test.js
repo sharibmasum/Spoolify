@@ -72,8 +72,8 @@ const HOST = { [A]: "a.zosmf.test", [B]: "b.zosmf.test", env_default: "default.z
 let base;
 const cookies = {};
 
-function registerEnvironment(id, orgId, name) {
-  insertEnvironment({
+async function registerEnvironment(id, orgId, name) {
+  await insertEnvironment({
     id,
     orgId,
     name,
@@ -132,26 +132,26 @@ beforeAll(async () => {
   });
 
   // Org X has two environments, A and B. Org Y has none of them.
-  insertOrganization({ id: "org_x", name: "X" });
-  insertOrganization({ id: "org_y", name: "Y" });
-  registerEnvironment(A, "org_x", "a");
-  registerEnvironment(B, "org_x", "b");
+  await insertOrganization({ id: "org_x", name: "X" });
+  await insertOrganization({ id: "org_y", name: "Y" });
+  await registerEnvironment(A, "org_x", "a");
+  await registerEnvironment(B, "org_x", "b");
   const hash = bcrypt.hashSync(PASSWORD, 4);
-  saveUser("OPX", hash, { orgId: "org_x", role: "operator" });
-  saveUser("VIEWX", hash, { orgId: "org_x", role: "viewer" });
-  saveUser("OPY", hash, { orgId: "org_y", role: "operator" });
+  await saveUser("OPX", hash, { orgId: "org_x", role: "operator" });
+  await saveUser("VIEWX", hash, { orgId: "org_x", role: "viewer" });
+  await saveUser("OPY", hash, { orgId: "org_y", role: "operator" });
   // MULTI acts in the default organization, and is also an operator in org X.
-  saveUser("MULTI", hash, { orgId: "org_x", role: "operator" });
-  saveUser("MULTI", hash, { orgId: DEFAULT_ORG_ID, role: "operator" });
-  saveUser("OPDEF", hash, { role: "operator" });
+  await saveUser("MULTI", hash, { orgId: "org_x", role: "operator" });
+  await saveUser("MULTI", hash, { orgId: DEFAULT_ORG_ID, role: "operator" });
+  await saveUser("OPDEF", hash, { role: "operator" });
   // MIXED acts in the default organization as an operator, but is only a viewer in org X.
-  saveUser("MIXED", hash, { orgId: "org_x", role: "viewer" });
-  saveUser("MIXED", hash, { orgId: DEFAULT_ORG_ID, role: "operator" });
+  await saveUser("MIXED", hash, { orgId: "org_x", role: "viewer" });
+  await saveUser("MIXED", hash, { orgId: DEFAULT_ORG_ID, role: "operator" });
 
   await import("../index.js");
   await waitFor(async () => {
     try {
-      return (await fetch(`${base}/api/health`)).ok && getEnvironment("env_default") !== null;
+      return (await fetch(`${base}/api/health`)).ok && (await getEnvironment("env_default")) !== null;
     } catch {
       return false;
     }
@@ -285,10 +285,10 @@ describe("schedules", () => {
     // process left behind: one overdue one-off in each environment.
     const source = "routing-restart";
     const past = new Date(Date.now() - 60_000).toISOString();
-    insertSchedule({ name: "IN-A", jcl: JCL(), runAt: past, environmentId: A, orgId: "org_x" }, source);
-    insertSchedule({ name: "IN-B", jcl: JCL(), runAt: past, environmentId: B, orgId: "org_x" }, source);
+    await insertSchedule({ name: "IN-A", jcl: JCL(), runAt: past, environmentId: A, orgId: "org_x" }, source);
+    await insertSchedule({ name: "IN-B", jcl: JCL(), runAt: past, environmentId: B, orgId: "org_x" }, source);
     const submit = vi.fn(async () => ({ id: "X-JOB00001" }));
-    createScheduler({ source, submit }).start();
+    await createScheduler({ source, submit }).start();
     await waitFor(() => submit.mock.calls.length === 2, "both overdue schedules to fire");
     const fired = Object.fromEntries(
       submit.mock.calls.map(([, tags]) => [

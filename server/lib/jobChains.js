@@ -89,11 +89,11 @@ const jobFields = (job) => ({
 // canceled chain, or one marked failed by a restart. It never delays or breaks
 // the chain.
 export function createChainRunner({ source, submit, getJob, pollMs, onFinished }) {
-  const running = new Map(); // chain id -> { canceled }
+  const running = new Map(); // chain id -> { ended }: true once canceled or finished
 
-  function announce(chainId) {
+  async function announce(chainId) {
     try {
-      const row = getChain(chainId, source);
+      const row = await getChain(chainId, source);
       if (row && onFinished) onFinished(toApiChain(row), row.org_id);
     } catch (err) {
       console.error(`Chain ${chainId} finish listener failed: ${err.message}`);
@@ -112,7 +112,7 @@ export function createChainRunner({ source, submit, getJob, pollMs, onFinished }
       await wait(pollMs);
       try {
         const latest = await getJob(job.id, environmentId);
-        if (latest.status !== job.status) updateChainStep(chainId, index, jobFields(latest));
+        if (latest.status !== job.status) await updateChainStep(chainId, index, jobFields(latest));
         job = latest;
         lastError = null;
       } catch (err) {
@@ -128,99 +128,115 @@ export function createChainRunner({ source, submit, getJob, pollMs, onFinished }
   async function runChain(chainId, steps, owner, scope) {
     const control = running.get(chainId);
     // A canceled chain already has its final status; only its steps still update.
-    const stop = (status, error) => {
-      if (control.canceled) return;
-      finishChain(chainId, status, error);
-      announce(chainId);
+    // ended is set before the save, so cancel can't change a chain that is finishing.
+    const stop = async (status, error) => {
+      if (control.ended) return;
+      control.ended = true;
+      await finishChain(chainId, status, error);
+      await announce(chainId);
     };
     try {
       for (const [index, step] of steps.entries()) {
-        if (control.canceled) return;
-        updateChainStep(chainId, index, { state: "running" });
+        if (control.ended) return;
+        await updateChainStep(chainId, index, { state: "running" });
+        // Canceled during that save, so the step must not be submitted.
+        if (control.ended) {
+          await updateChainStep(chainId, index, { state: "skipped" });
+          return;
+        }
 
         let job;
         try {
           job = await submit(step, { owner, chainId, chainStep: index, ...scope });
-          updateChainStep(chainId, index, jobFields(job));
+          await updateChainStep(chainId, index, jobFields(job));
           job = await waitForOutput(chainId, index, job, scope.environmentId);
         } catch (err) {
-          updateChainStep(chainId, index, { state: "failed", error: err.message });
-          stop("failed", `Step ${index + 1} failed: ${err.message}`);
+          await updateChainStep(chainId, index, { state: "failed", error: err.message });
+          await stop("failed", `Step ${index + 1} failed: ${err.message}`);
           return;
         }
 
         const ok = passed(job.returnCode);
-        updateChainStep(chainId, index, { ...jobFields(job), state: ok ? "succeeded" : "failed" });
+        await updateChainStep(chainId, index, { ...jobFields(job), state: ok ? "succeeded" : "failed" });
         if (!ok) {
-          stop("failed", `Step ${index + 1} ended with ${job.returnCode ?? "no return code"}`);
+          await stop("failed", `Step ${index + 1} ended with ${job.returnCode ?? "no return code"}`);
           return;
         }
       }
-      stop("succeeded");
+      await stop("succeeded");
     } finally {
       running.delete(chainId);
     }
   }
 
   // A chain in another environment is not found, as if it didn't exist.
-  function find(id, environmentId) {
-    const row = typeof id === "string" ? getChain(id, source) : null;
+  async function find(id, environmentId) {
+    const row = typeof id === "string" ? await getChain(id, source) : null;
     if (!row || row.environment_id !== environmentId) throw new ChainError(404, "Chain not found");
     return row;
   }
 
   return {
-    start() {
-      const orphaned = listRunningChainIds(source);
+    async start() {
+      // A chain this process has already started isn't one a restart interrupted.
+      const orphaned = (await listRunningChainIds(source)).filter((id) => !running.has(id));
       for (const id of orphaned) {
-        for (const step of getChain(id, source).steps) {
+        for (const step of (await getChain(id, source)).steps) {
           if (step.state === "running") {
-            updateChainStep(id, step.step, { state: "failed", error: "The server restarted before this step finished" });
+            await updateChainStep(id, step.step, { state: "failed", error: "The server restarted before this step finished" });
           }
         }
-        finishChain(id, "failed", "The server restarted while this chain was running");
+        await finishChain(id, "failed", "The server restarted while this chain was running");
       }
       if (orphaned.length > 0) console.log(`Marked ${orphaned.length} interrupted chain(s) as failed`);
     },
 
     // steps are validated by the router: [{ name, jcl, ...server-specific fields }].
     // environmentId and orgId are the environment the request was scoped to.
-    create({ owner = null, steps, environmentId, orgId }) {
+    async create({ owner = null, steps, environmentId, orgId }) {
       const id = randomUUID();
-      insertChain({ id, owner, steps, environmentId, orgId }, source);
-      running.set(id, { canceled: false });
-      runChain(id, steps, owner, { environmentId, orgId }).catch((err) => {
-        console.error(`Chain ${id} stopped unexpectedly: ${err.message}`);
-        if (getChain(id, source)?.status === "running") {
-          finishChain(id, "failed", err.message);
-          announce(id);
-        }
-      });
-      return toApiChain(getChain(id, source));
+      running.set(id, { ended: false });
+      try {
+        await insertChain({ id, owner, steps, environmentId, orgId }, source);
+      } catch (err) {
+        running.delete(id);
+        throw err;
+      }
+      const created = toApiChain(await getChain(id, source));
+      runChain(id, steps, owner, { environmentId, orgId })
+        .catch(async (err) => {
+          console.error(`Chain ${id} stopped unexpectedly: ${err.message}`);
+          if ((await getChain(id, source))?.status === "running") {
+            await finishChain(id, "failed", err.message);
+            await announce(id);
+          }
+        })
+        .catch((err) => console.error(`Chain ${id} could not be marked as failed: ${err.message}`));
+      return created;
     },
 
-    list(environmentId) {
-      return listChains(source, environmentId).map(toApiChain);
+    async list(environmentId) {
+      return (await listChains(source, environmentId)).map(toApiChain);
     },
 
-    get(id, environmentId) {
-      return toApiChain(find(id, environmentId));
+    async get(id, environmentId) {
+      return toApiChain(await find(id, environmentId));
     },
 
-    history(id, environmentId) {
-      find(id, environmentId);
+    async history(id, environmentId) {
+      await find(id, environmentId);
       return listHistoryForChain(id, source);
     },
 
     // Stops the chain before its next submit. A job already submitted keeps
     // running, and its step still updates when it finishes.
-    cancel(id, environmentId) {
-      const row = find(id, environmentId);
+    async cancel(id, environmentId) {
+      const row = await find(id, environmentId);
       const control = running.get(id);
-      if (row.status !== "running" || !control) throw new ChainError(409, "Chain has already finished");
-      control.canceled = true;
-      finishChain(id, "canceled");
-      return toApiChain(getChain(id, source));
+      if (row.status !== "running" || !control || control.ended) throw new ChainError(409, "Chain has already finished");
+      control.ended = true;
+      await finishChain(id, "canceled");
+      return toApiChain(await getChain(id, source));
     },
   };
 }

@@ -104,14 +104,14 @@ beforeAll(async () => {
   const port = await freePort();
   for (const key of Object.keys(process.env)) if (key.startsWith("MAINFRAME_")) delete process.env[key];
   Object.assign(process.env, { PORT: String(port), SPOOLIFY_SECRET_KEY: "cd".repeat(32), JOB_WATCH_MS: "500" });
-  seedTwoOrgs();
+  await seedTwoOrgs();
 
   // Left by a server that stopped after this job ended and before it told anyone.
   const scope = { environmentId: ORG_A.environmentId, orgId: ORG_A.id };
   const job = { id: "LEFT-JOB09999", jobId: "JOB09999", name: "LEFT", owner: ORG_A.operator, status: "INPUT", ...scope };
   const callback = encryptCallbackUrl(ORG_A.environmentId, `${HOOK}/restart`);
-  recordSubmitted(job, JCL, "mainframe", { ...scope, callback });
-  recordStatus({ ...job, status: "OUTPUT", returnCode: "CC 0004" }, "mainframe");
+  await recordSubmitted(job, JCL, "mainframe", { ...scope, callback });
+  await recordStatus({ ...job, status: "OUTPUT", returnCode: "CC 0004" }, "mainframe");
   await import("../index.js");
   // Checked before any other job ends, since that would send it too.
   sentAtStartup = await waitFor(() => receivedOn("/restart").length > 0, "it", 3000).then(() => true, () => false);

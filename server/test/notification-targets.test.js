@@ -46,13 +46,13 @@ const server = await new Promise((resolve) => {
 const base = `http://127.0.0.1:${server.address().port}`;
 
 async function loginAs(username, options) {
-  saveUser(username, bcrypt.hashSync(PASSWORD, 4), options);
+  await saveUser(username, bcrypt.hashSync(PASSWORD, 4), options);
   const agent = request.agent(base);
   await agent.post("/api/login").send({ username, password: PASSWORD }).expect(200);
   return agent;
 }
 
-insertOrganization({ id: "org_other", name: "Other" });
+await insertOrganization({ id: "org_other", name: "Other" });
 const admin = await loginAs("ADMIN1", { role: "admin" });
 const admin2 = await loginAs("ADMIN2", { role: "admin" });
 const operator = await loginAs("OPER1", { role: "operator" });
@@ -238,32 +238,32 @@ describe("GET /api/notifications", () => {
   });
 
   it("shows a failed delivery to the admins who can see the target (NFR-05)", async () => {
-    recordDelivery(made.orgHook, { status: "failed", attempts: 4, lastError: "HTTP 500" });
+    await recordDelivery(made.orgHook, { status: "failed", attempts: 4, lastError: "HTTP 500" });
     const [orgHook] = (await admin2.get("/api/notifications").expect(200)).body;
     expect(orgHook.lastDelivery).toEqual({ status: "failed", attempts: 4, error: "HTTP 500", at: expect.any(String) });
 
     // A later success replaces it and clears the error.
-    recordDelivery(made.orgHook, { status: "delivered", attempts: 1, lastError: "stale" });
+    await recordDelivery(made.orgHook, { status: "delivered", attempts: 1, lastError: "stale" });
     const [after] = (await admin2.get("/api/notifications").expect(200)).body;
     expect(after.lastDelivery).toMatchObject({ status: "delivered", attempts: 1, error: null });
   });
 });
 
 describe("targetsForEvent (for MF-06 delivery)", () => {
-  it("returns the organization's subscribed targets with the real address or URL", () => {
+  it("returns the organization's subscribed targets with the real address or URL", async () => {
     db.exec("DELETE FROM notification_targets");
     const store = createNotificationTargetStore();
-    const hook = store.createTarget({ ...orgWebhook(), orgId: DEFAULT_ORG_ID, createdBy: "ADMIN1" });
-    const mail = store.createTarget({ ...myEmail(), orgId: DEFAULT_ORG_ID, createdBy: "OPER1" });
-    store.createTarget({ ...orgWebhook(), orgId: "org_other", createdBy: "OTHERADM" });
+    const hook = await store.createTarget({ ...orgWebhook(), orgId: DEFAULT_ORG_ID, createdBy: "ADMIN1" });
+    const mail = await store.createTarget({ ...myEmail(), orgId: DEFAULT_ORG_ID, createdBy: "OPER1" });
+    await store.createTarget({ ...orgWebhook(), orgId: "org_other", createdBy: "OTHERADM" });
 
-    expect(targetsForEvent(DEFAULT_ORG_ID, "job.failed")).toEqual([
+    expect(await targetsForEvent(DEFAULT_ORG_ID, "job.failed")).toEqual([
       { id: hook.id, scope: "org", kind: "webhook", target: WEBHOOK, createdBy: "ADMIN1" },
     ]);
-    expect(targetsForEvent(DEFAULT_ORG_ID, "chain.completed")).toEqual([
+    expect(await targetsForEvent(DEFAULT_ORG_ID, "chain.completed")).toEqual([
       { id: mail.id, scope: "user", kind: "email", target: "oper1@example.com", createdBy: "OPER1" },
     ]);
-    expect(targetsForEvent(DEFAULT_ORG_ID, "schedule.failed")).toEqual([]);
+    expect(await targetsForEvent(DEFAULT_ORG_ID, "schedule.failed")).toEqual([]);
   });
 });
 

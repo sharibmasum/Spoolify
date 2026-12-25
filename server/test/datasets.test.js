@@ -36,9 +36,9 @@ beforeAll(async () => {
   vi.stubEnv("PORT", "0");
   vi.stubEnv("SPOOLIFY_SECRET_KEY", "cd".repeat(32));
   vi.stubEnv("MAINFRAME_HOST", "");
-  insertOrganization({ id: "org_datasets", name: "Datasets" });
+  await insertOrganization({ id: "org_datasets", name: "Datasets" });
   for (const id of ["env_dataa", "env_datab"]) {
-    insertEnvironment({
+    await insertEnvironment({
       id,
       orgId: "org_datasets",
       name: id,
@@ -50,9 +50,9 @@ beforeAll(async () => {
   }
   const hash = bcrypt.hashSync(password, 4);
   for (const role of ["admin", "operator", "viewer"]) {
-    saveUser(role.toUpperCase(), hash, { orgId: "org_datasets", role });
+    await saveUser(role.toUpperCase(), hash, { orgId: "org_datasets", role });
   }
-  saveUser("OUTSIDE", hash, { role: "operator" });
+  await saveUser("OUTSIDE", hash, { role: "operator" });
 
   const listen = vi.spyOn(express.application, "listen");
   await import("../index.js");

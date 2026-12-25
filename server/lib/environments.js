@@ -132,7 +132,7 @@ export function createEnvironmentStore({ probe = probeZosmf } = {}) {
       console.error(`Health check of environment ${row.id} failed: ${err.message}`);
       status = "auth_failed";
     }
-    const updated = recordEnvironmentCheck(row.id, status);
+    const updated = await recordEnvironmentCheck(row.id, status);
     if (status !== "healthy" && !shouldCheck(updated)) {
       console.warn(
         `Environment ${row.id} (${row.zosmf_base_url}) is ${status}; background health checks stopped. ` +
@@ -143,43 +143,43 @@ export function createEnvironmentStore({ probe = probeZosmf } = {}) {
   }
 
   return {
-    createOrganization(name) {
-      return toApiOrganization(insertOrganization({ id: newId("org"), name }));
+    async createOrganization(name) {
+      return toApiOrganization(await insertOrganization({ id: newId("org"), name }));
     },
 
-    getOrganization(id) {
-      const row = getOrganization(id);
+    async getOrganization(id) {
+      const row = await getOrganization(id);
       return row ? toApiOrganization(row) : null;
     },
 
-    setAiEnabled(id, enabled) {
-      return toApiOrganization(setOrganizationAi(id, enabled));
+    async setAiEnabled(id, enabled) {
+      return toApiOrganization(await setOrganizationAi(id, enabled));
     },
 
-    listOrganizations() {
-      return listOrganizations().map(toApiOrganization);
+    async listOrganizations() {
+      return (await listOrganizations()).map(toApiOrganization);
     },
 
-    listEnvironments(orgId) {
-      return listEnvironments(orgId).map(toApiEnvironment);
+    async listEnvironments(orgId) {
+      return (await listEnvironments(orgId)).map(toApiEnvironment);
     },
 
-    getEnvironment(id) {
-      const row = getEnvironment(id);
+    async getEnvironment(id) {
+      const row = await getEnvironment(id);
       return row ? toApiEnvironment(row) : null;
     },
 
     // Checks the endpoint before saving, so the response carries a real status.
     // id is only given for the default environment (ensureDefaultEnvironment).
     async createEnvironment(orgId, { name, zosmfBaseUrl, username, password }, { id = newId("env") } = {}) {
-      if (findEnvironmentByName(orgId, name)) {
+      if (await findEnvironmentByName(orgId, name)) {
         throw new EnvironmentError(409, `This organization already has an environment named ${name}`);
       }
       const credentials = encryptCredentials(id, { username, password });
       const status = await probe(zosmfBaseUrl, { username, password });
       try {
         return toApiEnvironment(
-          insertEnvironment({ id, orgId, name, zosmfBaseUrl, credentials, status, checkedAt: timestamp() })
+          await insertEnvironment({ id, orgId, name, zosmfBaseUrl, credentials, status, checkedAt: timestamp() })
         );
       } catch (err) {
         // Two requests with the same name raced past the check above.
@@ -204,13 +204,14 @@ function shouldCheck(row) {
 
 // Checks every environment once at start (skipping any checked in the last
 // minute, such as one ensureDefaultEnvironment just added), then re-checks the ones shouldCheck
-// allows every CHECK_INTERVAL_MS. Returns a stop function.
-export function startHealthChecks(store, { intervalMs = CHECK_INTERVAL_MS } = {}) {
+// allows every CHECK_INTERVAL_MS. Resolves to a stop function.
+export async function startHealthChecks(store, { intervalMs = CHECK_INTERVAL_MS } = {}) {
   let running = false;
-  const run = async (rows) => {
+  const run = async (listRows) => {
     if (running) return;
     running = true;
     try {
+      const rows = await listRows();
       await Promise.all(rows.map((row) => store.checkEnvironment(row)));
     } catch (err) {
       console.error(`Environment health checks failed: ${err.message}`);
@@ -221,7 +222,7 @@ export function startHealthChecks(store, { intervalMs = CHECK_INTERVAL_MS } = {}
 
   // Without the key every check would fail to decrypt and mark the environment
   // auth_failed, so with any environment saved, a missing key turns checks off.
-  const all = listAllEnvironments();
+  const all = await listAllEnvironments();
   if (all.length > 0) {
     try {
       secretKey();
@@ -231,8 +232,8 @@ export function startHealthChecks(store, { intervalMs = CHECK_INTERVAL_MS } = {}
     }
   }
   const recent = new Date(Date.now() - 60 * 1000).toISOString();
-  run(all.filter((row) => row.last_checked_at < recent));
-  const timer = setInterval(() => run(listAllEnvironments().filter(shouldCheck)), intervalMs);
+  run(() => all.filter((row) => row.last_checked_at < recent));
+  const timer = setInterval(() => run(async () => (await listAllEnvironments()).filter(shouldCheck)), intervalMs);
   timer.unref();
   return () => clearInterval(timer);
 }
@@ -245,7 +246,7 @@ export function startHealthChecks(store, { intervalMs = CHECK_INTERVAL_MS } = {}
 export async function ensureDefaultEnvironment(store) {
   const { MAINFRAME_HOST, MAINFRAME_PORT, MAINFRAME_USER, MAINFRAME_PASSWORD } = process.env;
   if (!MAINFRAME_HOST || !MAINFRAME_USER || !MAINFRAME_PASSWORD) return null;
-  if (listEnvironments(DEFAULT_ORG_ID).length > 0) return null;
+  if ((await listEnvironments(DEFAULT_ORG_ID)).length > 0) return null;
   try {
     secretKey();
   } catch (err) {

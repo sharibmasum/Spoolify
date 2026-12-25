@@ -107,26 +107,26 @@ beforeAll(async () => {
   delete process.env.SMTP_URL;
 
   const hash = bcrypt.hashSync(PASSWORD, 4);
-  for (const [name, role] of [["ADMINW", "admin"], ["OPA", "operator"], ["OPB", "operator"]]) saveUser(name, hash, { role });
+  for (const [name, role] of [["ADMINW", "admin"], ["OPA", "operator"], ["OPB", "operator"]]) await saveUser(name, hash, { role });
 
   // Saved straight into the store: the API only takes https URLs, and the
   // receiver is plain http on this computer.
   const store = createNotificationTargetStore();
   const org = { orgId: DEFAULT_ORG_ID, scope: "org", createdBy: "ADMINW" };
   const all = ["job.failed", "chain.failed", "chain.completed", "schedule.failed"];
-  targetIds.org = store.createTarget({ ...org, kind: "webhook", target: hook("/org"), events: all }).id;
-  targetIds.hang = store.createTarget({ ...org, kind: "webhook", target: hook("/hang"), events: ["job.failed"] }).id;
-  targetIds.email = store.createTarget({ ...org, kind: "email", target: "alerts@example.com", events: ["job.failed"] }).id;
-  const mine = (owner, path) =>
-    store.createTarget({ orgId: DEFAULT_ORG_ID, scope: "user", createdBy: owner, kind: "webhook", target: hook(path), events: ["job.failed"] }).id;
-  targetIds.opa = mine("OPA", "/opa");
-  targetIds.opb = mine("OPB", "/opb");
+  targetIds.org = (await store.createTarget({ ...org, kind: "webhook", target: hook("/org"), events: all })).id;
+  targetIds.hang = (await store.createTarget({ ...org, kind: "webhook", target: hook("/hang"), events: ["job.failed"] })).id;
+  targetIds.email = (await store.createTarget({ ...org, kind: "email", target: "alerts@example.com", events: ["job.failed"] })).id;
+  const mine = async (owner, path) =>
+    (await store.createTarget({ orgId: DEFAULT_ORG_ID, scope: "user", createdBy: owner, kind: "webhook", target: hook(path), events: ["job.failed"] })).id;
+  targetIds.opa = await mine("OPA", "/opa");
+  targetIds.opb = await mine("OPB", "/opb");
 
   vi.spyOn(console, "error").mockImplementation(() => {});
   await import("../index.js");
   await waitFor(async () => {
     try {
-      return (await fetch(`${base}/api/health`)).ok && getEnvironment("env_default") !== null;
+      return (await fetch(`${base}/api/health`)).ok && (await getEnvironment("env_default")) !== null;
     } catch {
       return false;
     }
@@ -314,14 +314,14 @@ describe("the live job stream", () => {
     const source = "wiring-stream";
     const hanging = `http://127.0.0.1:${receiver.port}/hang`;
     const store = createNotificationTargetStore();
-    store.createTarget({ orgId: DEFAULT_ORG_ID, scope: "org", createdBy: "ADMINW", kind: "webhook", target: hanging, events: ["job.failed"] });
+    await store.createTarget({ orgId: DEFAULT_ORG_ID, scope: "org", createdBy: "ADMINW", kind: "webhook", target: hanging, events: ["job.failed"] });
     const notify = createNotifier();
     unsub(onJobFinished(({ job, orgId, owner }) => {
       if (isFailedJob(job)) notify(orgId, jobFailedEvent(job, owner));
     }));
 
     const job = { id: "STREAMJOB-JOB77", jobId: "JOB77", name: "STREAMJOB", owner: "OPA", status: "INPUT", returnCode: null, environmentId: DEFAULT_ENVIRONMENT_ID };
-    recordSubmitted(job, JCL("STREAMJOB"), source, { environmentId: DEFAULT_ENVIRONMENT_ID, orgId: DEFAULT_ORG_ID });
+    await recordSubmitted(job, JCL("STREAMJOB"), source, { environmentId: DEFAULT_ENVIRONMENT_ID, orgId: DEFAULT_ORG_ID });
 
     let current = { ...job };
     const stream = createJobStream({

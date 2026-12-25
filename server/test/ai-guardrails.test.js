@@ -189,12 +189,12 @@ async function startReal() {
   });
   const [{ default: bcrypt }, dbModule] = await Promise.all([import("bcryptjs"), import("../lib/db.js")]);
   db = dbModule;
-  dbModule.saveUser("GUARD", bcrypt.hashSync("guardrail-pass", 4));
-  dbModule.setOrganizationAi("org_default", true); // off by default (SPOOL-77)
+  await dbModule.saveUser("GUARD", bcrypt.hashSync("guardrail-pass", 4));
+  await dbModule.setOrganizationAi("org_default", true); // off by default (SPOOL-77)
   await import("../index.js");
   for (let tries = 0; ; tries += 1) {
     try {
-      if ((await fetch(`${realUrl}/api/health`)).ok && dbModule.getEnvironment("env_default")) break;
+      if ((await fetch(`${realUrl}/api/health`)).ok && (await dbModule.getEnvironment("env_default"))) break;
     } catch {
       // not listening yet
     }

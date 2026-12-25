@@ -581,14 +581,14 @@ const insertChainStmt = db.prepare(
    VALUES (@id, @source, @owner, 'running', @now, @environmentId, @orgId)`
 );
 const insertChainStepStmt = db.prepare(
-  `INSERT INTO chain_steps (chain_id, step, name, jcl, state) VALUES (@chainId, @step, @name, @jcl, 'pending')`
+  `INSERT INTO chain_steps (chain_id, step, name, jcl, state) VALUES (@chainId, @step, @name, @jcl, @state)`
 );
 const selectChainSteps = db.prepare("SELECT * FROM chain_steps WHERE chain_id = ? ORDER BY step");
 
-// steps: [{ name, jcl }] in run order. Every step starts out pending.
+// steps: [{ name, jcl }] in run order. The first one starts at once.
 export const insertChain = db.transaction(({ id, owner = null, steps, ...scope }, source) => {
   insertChainStmt.run({ id, source, owner, now: now(), ...DEFAULT_SCOPE, ...scope });
-  steps.forEach(({ name, jcl }, step) => insertChainStepStmt.run({ chainId: id, step, name, jcl }));
+  steps.forEach(({ name, jcl }, step) => insertChainStepStmt.run({ chainId: id, step, name, jcl, state: step === 0 ? "running" : "pending" }));
 });
 
 // Returns the chain row with its step rows in order, or null.

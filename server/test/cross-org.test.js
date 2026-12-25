@@ -181,7 +181,7 @@ beforeAll(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   // Marked as just checked, so the server doesn't try to reach the made-up hosts.
-  seedTwoOrgs();
+  await seedTwoOrgs();
 
   // index.js exports nothing, so the app is picked up as it starts listening.
   const listen = vi.spyOn(express.application, "listen");

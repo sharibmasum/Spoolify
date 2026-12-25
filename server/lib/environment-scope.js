@@ -1,5 +1,6 @@
 import { hasRole } from "./auth.js";
 import { DEFAULT_ENVIRONMENT_ID, DEFAULT_ORG_ID } from "./db.js";
+import { asyncHandler } from "./error-handler.js";
 
 // Environment routing (SPOOL-40, FR-20, PRD §9.5). Every job, schedule, chain and
 // history route works inside one environment: the one the request names with
@@ -30,15 +31,16 @@ const fail = (status, message) => {
 const UNREGISTERED_DEFAULT = { id: DEFAULT_ENVIRONMENT_ID, orgId: DEFAULT_ORG_ID };
 
 export function createEnvironmentScope({ store, currentUser }) {
-  function environmentsOf(orgId) {
-    const environments = store.listEnvironments(orgId);
+  async function environmentsOf(orgId) {
+    const environments = await store.listEnvironments(orgId);
     return environments.length === 0 && orgId === DEFAULT_ORG_ID ? [UNREGISTERED_DEFAULT] : environments;
   }
 
-  function findEnvironment(id) {
-    const environment = store.getEnvironment(id);
+  async function findEnvironment(id) {
+    const environment = await store.getEnvironment(id);
     if (environment) return environment;
-    return id === DEFAULT_ENVIRONMENT_ID ? environmentsOf(DEFAULT_ORG_ID).find((env) => env.id === id) : undefined;
+    if (id !== DEFAULT_ENVIRONMENT_ID) return undefined;
+    return (await environmentsOf(DEFAULT_ORG_ID)).find((env) => env.id === id);
   }
 
   // Without a login, only the default organization's environments are visible,
@@ -59,14 +61,14 @@ export function createEnvironmentScope({ store, currentUser }) {
     return value;
   }
 
-  function resolve(req, user) {
+  async function resolve(req, user) {
     const id = requestedId(req);
     if (id !== undefined) {
-      const environment = ENVIRONMENT_ID.test(id) ? findEnvironment(id) : undefined;
+      const environment = ENVIRONMENT_ID.test(id) ? await findEnvironment(id) : undefined;
       if (!environment || !canSee(user, environment)) fail(404, "Environment not found");
       return environment;
     }
-    const environments = environmentsOf(user ? user.orgId : DEFAULT_ORG_ID);
+    const environments = await environmentsOf(user ? user.orgId : DEFAULT_ORG_ID);
     if (environments.length === 0) {
       fail(409, "Your organization has no environment yet. An admin registers one with POST /api/orgs/:id/environments.");
     }
@@ -81,22 +83,22 @@ export function createEnvironmentScope({ store, currentUser }) {
   // organization (403); req.username is then set for the handler, as the owner
   // of what it creates. Without minRole, anyone who can see the environment passes.
   return function scope(minRole = null) {
-    return (req, res, next) => {
+    return asyncHandler(async (req, res, next) => {
       try {
-        const user = currentUser(req);
+        const user = await currentUser(req);
         if (minRole && !user) fail(401, "Not logged in");
-        const { id, orgId } = resolve(req, user);
+        const { id, orgId } = await resolve(req, user);
         if (minRole && !hasRole(user.roles[orgId], minRole)) {
           fail(403, `This needs the ${minRole} role in this environment's organization`);
         }
         req.environment = { id, orgId };
         if (minRole) req.username = user.username;
-        next();
       } catch (err) {
-        if (!(err instanceof ScopeError)) return next(err);
-        res.status(err.status).json({ error: err.message });
+        if (!(err instanceof ScopeError)) throw err;
+        return res.status(err.status).json({ error: err.message });
       }
-    };
+      next();
+    });
   };
 }
 

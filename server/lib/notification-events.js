@@ -61,7 +61,7 @@ export function createNotifier({
 } = {}) {
   async function dispatch(orgId, event) {
     const owner = ownerOf(event);
-    const targets = findTargets(orgId, event.type).filter(
+    const targets = (await findTargets(orgId, event.type)).filter(
       (target) => target.scope === "org" || (owner !== null && target.createdBy === owner)
     );
 
@@ -70,7 +70,7 @@ export function createNotifier({
         const send = target.kind === "email" ? email : webhook;
         const result = await send(target.target, event, { targetId: target.id, ...sendOptions });
         try {
-          record(target.id, result);
+          await record(target.id, result);
         } catch (err) {
           console.error(`Notification ${event.type} to ${target.id}: result not saved (${err.message})`);
         }

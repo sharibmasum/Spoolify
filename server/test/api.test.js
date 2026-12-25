@@ -82,7 +82,7 @@ beforeAll(async () => {
   ]);
   ({ createJobStream } = await import("../lib/job-stream.js"));
   database = dbModule.db;
-  dbModule.saveUser("TESTER", bcrypt.hashSync("correct-horse-123", 10));
+  await dbModule.saveUser("TESTER", bcrypt.hashSync("correct-horse-123", 10));
 
   // Exercise the production auth handlers and middleware over HTTP without
   // requiring credentials for a live mainframe.

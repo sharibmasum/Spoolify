@@ -1,6 +1,7 @@
 import express from "express";
 import { deleteHistory, getHistory, listHistory } from "../lib/db.js";
 import { defaultEnvironment } from "../lib/environment-scope.js";
+import { asyncHandler } from "../lib/error-handler.js";
 
 // GET /api/history uses the same filters as GET /api/jobs, plus a date range and
 // archived (true lists only rows the retention policy archived).
@@ -77,24 +78,24 @@ function parseHistoryFilters(query) {
 export function createHistoryRouter(source, { read = defaultEnvironment, write = defaultEnvironment } = {}) {
   const router = express.Router();
 
-  router.get("/api/history", read, (req, res) => {
+  router.get("/api/history", read, asyncHandler(async (req, res) => {
     const { filters, error } = parseHistoryFilters(req.query);
     if (error) return badRequest(res, error);
-    res.json(listHistory(filters, source, req.environment.id));
-  });
+    res.json(await listHistory(filters, source, req.environment.id));
+  }));
 
-  router.get("/api/history/:id", read, (req, res) => {
-    const entry = HISTORY_ID.test(req.params.id) ? getHistory(Number(req.params.id), source, req.environment.id) : null;
+  router.get("/api/history/:id", read, asyncHandler(async (req, res) => {
+    const entry = HISTORY_ID.test(req.params.id) ? await getHistory(Number(req.params.id), source, req.environment.id) : null;
     if (!entry) return notFound(res);
     res.json(entry);
-  });
+  }));
 
-  router.delete("/api/history/:id", write, (req, res) => {
-    if (!HISTORY_ID.test(req.params.id) || !deleteHistory(Number(req.params.id), source, req.environment.id)) {
+  router.delete("/api/history/:id", write, asyncHandler(async (req, res) => {
+    if (!HISTORY_ID.test(req.params.id) || !(await deleteHistory(Number(req.params.id), source, req.environment.id))) {
       return notFound(res);
     }
     res.status(204).end();
-  });
+  }));
 
   return router;
 }
