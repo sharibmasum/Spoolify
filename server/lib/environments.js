@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
+import { isUniqueViolation } from "./database.js";
 import {
   DEFAULT_ENVIRONMENT_ID,
   DEFAULT_ORG_ID,
@@ -183,7 +184,7 @@ export function createEnvironmentStore({ probe = probeZosmf } = {}) {
         );
       } catch (err) {
         // Two requests with the same name raced past the check above.
-        if (err.code === "SQLITE_CONSTRAINT_UNIQUE") {
+        if (isUniqueViolation(err)) {
           throw new EnvironmentError(409, `This organization already has an environment named ${name}`);
         }
         throw err;

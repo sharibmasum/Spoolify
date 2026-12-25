@@ -35,7 +35,7 @@ async function startServer(env = {}, source = `retention-${(sourceCounter += 1)}
   const app = express();
   app.use(createHistoryRouter(source));
 
-  let jobNumber = countRowsIn(dbModule.db, source);
+  let jobNumber = await countRowsIn(dbModule.db, source);
   // Submits like the servers do: recordSubmitted is what applies the policy.
   const submit = async (name = `JOB${jobNumber + 1}`) => {
     jobNumber += 1;
@@ -44,12 +44,12 @@ async function startServer(env = {}, source = `retention-${(sourceCounter += 1)}
     await dbModule.recordSubmitted(job, `//${name} JOB (ACCT)\n//S1 EXEC PGM=IEFBR14`, source);
     return job;
   };
-  const countRows = () => countRowsIn(dbModule.db, source);
+  const countRows = async () => await countRowsIn(dbModule.db, source);
   return { ...dbModule, source, api: await serve(app), submit, countRows };
 }
 
-function countRowsIn(db, source) {
-  return db.prepare("SELECT count(*) AS n FROM job_history WHERE source = ?").get(source).n;
+async function countRowsIn(db, source) {
+  return (await db.get("SELECT count(*) AS n FROM job_history WHERE source = ?", [source])).n;
 }
 
 const names = (res) => res.body.map((row) => row.name);
@@ -75,7 +75,7 @@ describe("default policy (no variables set)", () => {
     // Under the old cap J1 and J2 were deleted. Now they are archived.
     const archived = await server.api.get("/api/history?archived=true").expect(200);
     expect(names(archived)).toEqual(["J2", "J1"]);
-    expect(server.countRows()).toBe(502);
+    expect(await server.countRows()).toBe(502);
   });
 });
 
@@ -104,7 +104,7 @@ describe("archived rows are retrievable, not gone", () => {
 
     await server.api.delete(`/api/history/${oldest.historyId}`).expect(204);
     await server.api.get(`/api/history/${oldest.historyId}`).expect(404);
-    expect(server.countRows()).toBe(3);
+    expect(await server.countRows()).toBe(3);
   });
 
   it("still get status updates if the job was unfinished when archived", async () => {
@@ -202,7 +202,7 @@ describe("HISTORY_MAX_AGE_DAYS", () => {
     await server.submit("CHECK2");
     expect(names(await server.api.get("/api/history?archived=true").expect(200))).toEqual(["OLD"]);
     expect(names(await server.api.get("/api/history").expect(200))).toEqual(["CHECK2", "CHECK1", "RECENT"]);
-    expect(server.countRows()).toBe(4);
+    expect(await server.countRows()).toBe(4);
   });
 
   it("works together with the row limit", async () => {

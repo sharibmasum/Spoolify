@@ -4,7 +4,8 @@ import Database from "better-sqlite3";
 import express from "express";
 import request from "supertest";
 import { afterAll, describe, expect, it } from "vitest";
-import { db, getSubmittedJcl, listUnfinishedJobs, MIGRATIONS, onJobFinished, recordStatus, recordSubmitted } from "../lib/db.js";
+import { db, getSubmittedJcl, listUnfinishedJobs, onJobFinished, recordStatus, recordSubmitted } from "../lib/db.js";
+import { MIGRATIONS } from "../lib/migrations.js";
 import { createHistoryRouter } from "../routes/history-routes.js";
 
 // Covers /api/history (docs/api.md §§8–10) with the default retention policy:
@@ -44,10 +45,8 @@ async function addJob(server, { name = "HELLO", owner = "SHARIB", status = "INPU
   const job = { id: `${name}-${jobId}`, jobId, name, owner, status: "INPUT", returnCode: null };
   await recordSubmitted(job, `//${name} JOB (ACCT)\n//S1 EXEC PGM=IEFBR14`, server.source);
   if (status !== "INPUT") await recordStatus({ ...job, status, returnCode }, server.source);
-  const { id } = db
-    .prepare("SELECT id FROM job_history WHERE source = ? ORDER BY id DESC LIMIT 1")
-    .get(server.source);
-  if (at) db.prepare("UPDATE job_history SET submitted_at = ? WHERE id = ?").run(at, id);
+  const { id } = await db.get("SELECT id FROM job_history WHERE source = ? ORDER BY id DESC LIMIT 1", [server.source]);
+  if (at) await db.run("UPDATE job_history SET submitted_at = ? WHERE id = ?", [at, id]);
   return id;
 }
 
@@ -256,7 +255,7 @@ describe("GET /api/history", () => {
       const server = await startServer();
       const current = await addJob(server);
       const archived = await addJob(server);
-      db.prepare("UPDATE job_history SET archived_at = ? WHERE id = ?").run("2026-11-20T00:00:00.000Z", archived);
+      await db.run("UPDATE job_history SET archived_at = ? WHERE id = ?", ["2026-11-20T00:00:00.000Z", archived]);
       expect(ids(await list(server))).toEqual([current]);
       const rows = await list(server, "?archived=true");
       expect(ids(rows)).toEqual([archived]);
@@ -290,7 +289,7 @@ describe("GET /api/history", () => {
       status: "OUTPUT",
       at: "2026-11-14T13:00:00.000Z",
     });
-    db.prepare("UPDATE job_history SET archived_at = ? WHERE id = ?").run("2026-11-20T00:00:00.000Z", archived);
+    await db.run("UPDATE job_history SET archived_at = ? WHERE id = ?", ["2026-11-20T00:00:00.000Z", archived]);
 
     const query = "?owner=sharib&name=hello&status=output&from=2026-11-13&to=2026-11-15";
     expect(ids(await list(server, query))).toEqual([match]);
@@ -407,8 +406,8 @@ function freePort() {
 // rows can have the same id. The server's job with that id is the newer one.
 describe("reused job IDs", () => {
   const job = { id: "ABC-JOB00016", jobId: "JOB00016", name: "ABC", owner: "SHARIB", status: "INPUT", returnCode: null };
-  const submit = async (server, jcl, tags) => recordSubmitted(job, jcl, server.source, tags);
-  const finish = async (server, returnCode) => recordStatus({ ...job, status: "OUTPUT", returnCode }, server.source);
+  const submit = async (server, jcl, tags) => await recordSubmitted(job, jcl, server.source, tags);
+  const finish = async (server, returnCode) => await recordStatus({ ...job, status: "OUTPUT", returnCode }, server.source);
   const summary = (rows) => rows.map(({ status, returnCode, idReused }) => [status, returnCode, idReused]);
 
   it("marks the older row, and keeps it marked if the newer one is deleted", async () => {
@@ -441,9 +440,6 @@ describe("reused job IDs", () => {
   });
 
   it("leaves the same ID in another environment or on the other server alone", async () => {
-    db.prepare(
-      "INSERT OR IGNORE INTO environments (id, org_id, name, zosmf_base_url, credentials, status, created_at) SELECT 'env_reuse', id, 'reuse', 'https://reuse.test', 'x', 'active', 't' FROM organizations LIMIT 1"
-    ).run();
     const [server, other] = [await startServer(), await startServer()];
     await submit(server, "//ABC JOB 1");
     await submit(server, "//ABC JOB 2", { environmentId: "env_reuse" });

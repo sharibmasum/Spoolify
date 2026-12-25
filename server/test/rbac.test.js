@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import bcrypt from "bcryptjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { DEFAULT_ORG_ID, MIGRATIONS, db, insertEnvironment, insertOrganization, saveUser } from "../lib/db.js";
+import { DEFAULT_ORG_ID, db, insertEnvironment, insertOrganization, saveUser } from "../lib/db.js";
+import { MIGRATIONS } from "../lib/migrations.js";
 import { JCL, WRITE_PATTERNS, environmentBody as env, inAnHour, writeRoutes } from "./fixtures/write-routes.js";
 
 // SPOOL-39 (CC-05, FR-19, Gate T2): per-organization roles, enforced server-side.
@@ -85,18 +86,12 @@ function call(cookie, method, path, body) {
 }
 
 // Seeded straight into the database, since only operators can create them.
-function seedScheduleAndChain() {
-  const scheduleId = db
-    .prepare(
-      `INSERT INTO schedules (source, owner, name, jcl, run_at, enabled, created_at, environment_id)
-       VALUES ('mainframe', 'OPER1', 'seeded', ?, ?, 0, ?, 'env_default')`
-    )
-    .run(JCL, inAnHour(), new Date().toISOString()).lastInsertRowid;
+async function seedScheduleAndChain() {
+  const { id: scheduleId } = await db.get(`INSERT INTO schedules (source, owner, name, jcl, run_at, enabled, created_at, environment_id)
+       VALUES ('mainframe', 'OPER1', 'seeded', ?, ?, 0, ?, 'env_default') RETURNING id`, [JCL, inAnHour(), new Date().toISOString()]);
   const chainId = "00000000-0000-4000-8000-000000000001";
-  db.prepare(
-    `INSERT INTO chains (id, source, owner, status, created_at, environment_id)
-     VALUES (?, 'mainframe', 'OPER1', 'running', ?, 'env_default')`
-  ).run(chainId, new Date().toISOString());
+  await db.run(`INSERT INTO chains (id, source, owner, status, created_at, environment_id)
+     VALUES (?, 'mainframe', 'OPER1', 'running', ?, 'env_default')`, [chainId, new Date().toISOString()]);
   return { scheduleId, chainId };
 }
 
@@ -107,7 +102,7 @@ let admin;
 
 beforeAll(async () => {
   await startRealServer();
-  ids = { ...seedScheduleAndChain(), orgId: DEFAULT_ORG_ID };
+  ids = { ...(await seedScheduleAndChain()), orgId: DEFAULT_ORG_ID };
   viewer = await loginAs("VIEW1", { role: "viewer" });
   operator = await loginAs("OPER1", { role: "operator" });
   admin = await loginAs("ADMIN1", { role: "admin" });
@@ -126,10 +121,10 @@ describe("a viewer", () => {
   });
 
   it("changed nothing", async () => {
-    const schedule = db.prepare("SELECT enabled FROM schedules WHERE id = ?").get(ids.scheduleId);
+    const schedule = await db.get("SELECT enabled FROM schedules WHERE id = ?", [ids.scheduleId]);
     expect(schedule).toEqual({ enabled: 0 });
-    expect(db.prepare("SELECT status FROM chains WHERE id = ?").get(ids.chainId)).toEqual({ status: "running" });
-    expect(db.prepare("SELECT COUNT(*) AS n FROM environments WHERE name = 'mgmt'").get().n).toBe(0);
+    expect(await db.get("SELECT status FROM chains WHERE id = ?", [ids.chainId])).toEqual({ status: "running" });
+    expect((await db.get("SELECT COUNT(*) AS n FROM environments WHERE name = 'mgmt'")).n).toBe(0);
   });
 
   it("can still read", async () => {

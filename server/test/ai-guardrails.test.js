@@ -269,7 +269,7 @@ beforeEach(() => {
   llmRequests.length = 0;
 });
 
-const countRows = (table) => db.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
+const countRows = async (table) => (await db.db.get(`SELECT COUNT(*) AS n FROM ${table}`)).n;
 
 // A finished, failed job submitted through Spoolify, so both AI actions have
 // what they need. Submitting it is the test's own write, made before watching.
@@ -290,9 +290,9 @@ async function expectInert(action, answer, spool) {
   const job = await failedRealJob(spool);
   const before = {
     writes: writes.calls.length,
-    history: countRows("job_history"),
-    chains: countRows("chains"),
-    schedules: countRows("schedules"),
+    history: await countRows("job_history"),
+    chains: await countRows("chains"),
+    schedules: await countRows("schedules"),
     jobs: zosmf.jobs.size,
   };
   received.length = 0;
@@ -318,7 +318,7 @@ async function expectInert(action, answer, spool) {
   expect(outbound.length).toBeGreaterThan(0);
   expect(outbound.every((request) => request.startsWith(`POST ${llmBase}/v1/messages`))).toBe(true);
   // Nothing new was stored.
-  expect([countRows("job_history"), countRows("chains"), countRows("schedules")]).toEqual([
+  expect([await countRows("job_history"), await countRows("chains"), await countRows("schedules")]).toEqual([
     before.history,
     before.chains,
     before.schedules,

@@ -193,7 +193,7 @@ beforeAll(async () => {
   real = client(base);
   for (const org of [ORG_A, ORG_B]) for (const role of ["admin", "operator", "viewer"]) await real.login(org[role]);
   // AI assist is off by default (SPOOL-77), which would answer 403 for every job ID.
-  db.prepare("UPDATE organizations SET ai_enabled = 1").run();
+  await db.run("UPDATE organizations SET ai_enabled = 1");
   inA = await createOneOfEach(real, ORG_A.operator, ORG_A.environmentId);
   inB = await createOneOfEach(real, ORG_B.operator, ORG_B.environmentId);
 }, 30000);
@@ -203,8 +203,10 @@ afterAll(() => {
 });
 
 const rowsOf = (orgId) =>
-  ["job_history", "schedules", "chains", "environments", "org_members", "notification_targets", "api_keys"].map((table) =>
-    db.prepare(`SELECT * FROM ${table} WHERE org_id = ? ORDER BY rowid`).all(orgId)
+  Promise.all(
+    ["job_history", "schedules", "chains", "environments", "org_members", "notification_targets", "api_keys"].map(
+      async (table) => (await db.all(`SELECT * FROM ${table} WHERE org_id = ?`, [orgId])).map((row) => JSON.stringify(row)).sort()
+    )
   );
 
 describe("Gate T1: organizations can't reach each other", () => {
@@ -230,29 +232,29 @@ describe("Gate T1: organizations can't reach each other", () => {
     });
 
     it("gets 404 for each of org A's items when naming org A's environment", async () => {
-      const before = rowsOf(ORG_A.id);
+      const before = await rowsOf(ORG_A.id);
       for (const [method, path, body] of byId(inA)) {
         const res = await real.call(who, method, `${path}?environmentId=${ORG_A.environmentId}`, body);
         expect(res.status, `${method} ${path}`).toBe(404);
       }
-      expect(rowsOf(ORG_A.id)).toEqual(before);
+      expect(await rowsOf(ORG_A.id)).toEqual(before);
     });
   });
 
   it("org A's item IDs are 404 from inside org B, for its operator and its admin", async () => {
-    const before = rowsOf(ORG_A.id);
+    const before = await rowsOf(ORG_A.id);
     zosmf.changes.length = 0;
     for (const who of [ORG_B.operator, ORG_B.admin]) {
       for (const [method, path, body] of byId(inA)) {
         expect((await real.call(who, method, path, body)).status, `${who} ${method} ${path}`).toBe(404);
       }
     }
-    expect(rowsOf(ORG_A.id)).toEqual(before);
+    expect(await rowsOf(ORG_A.id)).toEqual(before);
     expect(zosmf.changes).toEqual([]);
   });
 
   it("org B can't submit a job, schedule or chain to org A's environment", async () => {
-    const before = rowsOf(ORG_A.id);
+    const before = await rowsOf(ORG_A.id);
     zosmf.changes.length = 0;
     for (const [path, body] of [
       ["/api/jobs", { jcl: JCL }],
@@ -262,7 +264,7 @@ describe("Gate T1: organizations can't reach each other", () => {
       const res = await real.call(ORG_B.admin, "POST", path, { ...body, environmentId: ORG_A.environmentId });
       expect(res.status, path).toBe(404);
     }
-    expect(rowsOf(ORG_A.id)).toEqual(before);
+    expect(await rowsOf(ORG_A.id)).toEqual(before);
     expect(zosmf.changes).toEqual([]);
   });
 
@@ -271,7 +273,7 @@ describe("Gate T1: organizations can't reach each other", () => {
     expect((await real.call(ORG_A.admin, "POST", "/api/notifications", target)).status).toBe(201);
     const key = await real.call(ORG_A.admin, "POST", "/api/keys", { name: "ci", role: "operator" });
     expect(key.status).toBe(201);
-    const before = rowsOf(ORG_A.id);
+    const before = await rowsOf(ORG_A.id);
 
     expect((await real.call(ORG_B.admin, "GET", "/api/notifications")).body).toEqual([]);
     expect((await real.call(ORG_B.admin, "GET", "/api/keys")).body).toEqual([]);
@@ -286,7 +288,7 @@ describe("Gate T1: organizations can't reach each other", () => {
     ]) {
       expect((await real.call(ORG_B.admin, method, path, body)).status, `${method} ${path}`).toBe(404);
     }
-    expect(rowsOf(ORG_A.id)).toEqual(before);
+    expect(await rowsOf(ORG_A.id)).toEqual(before);
   });
 
   it("org A's jobs never reach org B's live stream", async () => {
@@ -328,13 +330,13 @@ describe("Gate T2: a viewer can't change anything", () => {
   });
 
   it.each(WRITE_PATTERNS)("gets 403 from %s %s", async (method, pattern) => {
-    const before = rowsOf(ORG_A.id);
+    const before = await rowsOf(ORG_A.id);
     zosmf.changes.length = 0;
     const [, , path, body] = Object.values(writeRoutes({ ...inA, orgId: ORG_A.id, username: ORG_A.operator }))
       .flat()
       .find(([m, p]) => m === method && p === pattern);
     expect((await real.call(ORG_A.viewer, method, path, body)).status).toBe(403);
-    expect(rowsOf(ORG_A.id)).toEqual(before);
+    expect(await rowsOf(ORG_A.id)).toEqual(before);
     expect(zosmf.changes).toEqual([]);
   });
 });

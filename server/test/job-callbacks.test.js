@@ -201,13 +201,13 @@ describe("on the real server", () => {
         environmentId: ORG_A.environmentId,
       },
     ]);
-    const row = () => db.prepare("SELECT callback_url FROM job_history WHERE job_id = 'JOB09999'").get();
-    await waitFor(() => row().callback_url === null, "the URL to be cleared");
+    const row = async () => await db.get("SELECT callback_url FROM job_history WHERE job_id = 'JOB09999'");
+    await waitFor(async () => (await row()).callback_url === null, "the URL to be cleared");
   });
 
   it("the URL is encrypted while it waits", async () => {
     const { body: job } = await servers.real("POST", "/api/jobs", { jcl: JCL, callbackUrl: `${HOOK}/enc?key=${SECRET}` });
-    const { callback_url: saved } = db.prepare("SELECT callback_url FROM job_history WHERE job_id = ?").get(job.jobId);
+    const { callback_url: saved } = await db.get("SELECT callback_url FROM job_history WHERE job_id = ?", [job.jobId]);
     expect(saved).toMatch(/^v1:/);
     expect(saved).not.toContain(SECRET);
     finish(job.jobId);

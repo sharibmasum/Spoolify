@@ -239,7 +239,7 @@ describe("on the real server", () => {
   it("the key itself is never saved or logged", async () => {
     const { key } = await create("operator");
     await withKey(key)("POST", "/api/jobs", { jcl: "no job card" });
-    expect(JSON.stringify(db.prepare("SELECT * FROM api_keys").all())).not.toContain(key);
+    expect(JSON.stringify(await db.all("SELECT * FROM api_keys"))).not.toContain(key);
     expect(logged.join("\n")).not.toContain("spk_");
   });
 });

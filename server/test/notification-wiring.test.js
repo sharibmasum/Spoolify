@@ -327,7 +327,7 @@ describe("the live job stream", () => {
     const stream = createJobStream({
       getJobs: async () => [current],
       mapJob: (j) => j,
-      record: (j) => recordStatus(j, source),
+      record: async (j) => await recordStatus(j, source),
       pollMs: 20,
       heartbeatMs: 60000,
     });
