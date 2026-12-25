@@ -1,10 +1,9 @@
 import express from "express";
 import { listHistoryForSchedule } from "../lib/db.js";
 import { defaultEnvironment } from "../lib/environment-scope.js";
+import { JOB_STATEMENT_ERROR, jobNameOf } from "../lib/jcl.js";
 import { cronError, ScheduleError } from "../lib/scheduler.js";
 
-// Same JOB statement rule as the mock's POST /api/jobs; its job name is the default schedule name.
-const JOB_STATEMENT = /^\/\/([A-Z@#$][A-Z0-9@#$]{0,7})[ \t]+JOB(?:[ \t,]|$)/im;
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 const SCHEDULE_ID = /^[1-9]\d{0,14}$/;
 const CREATE_FIELDS = new Set(["name", "jcl", "cron", "runAt"]);
@@ -17,8 +16,8 @@ function parseCreate(body) {
   if (unknown) throw new ScheduleError(400, `Unknown field: ${unknown}`);
 
   const { name, jcl, cron, runAt } = body;
-  const jobStatement = typeof jcl === "string" ? JOB_STATEMENT.exec(jcl) : null;
-  if (!jobStatement) throw new ScheduleError(400, "jcl must be a string containing a valid JOB statement");
+  const jobName = jobNameOf(jcl);
+  if (!jobName) throw new ScheduleError(400, JOB_STATEMENT_ERROR);
   if (name !== undefined && (typeof name !== "string" || !name.trim() || name.length > 100)) {
     throw new ScheduleError(400, "name must be a nonempty string of at most 100 characters");
   }
@@ -26,7 +25,7 @@ function parseCreate(body) {
     throw new ScheduleError(400, "Provide exactly one of cron (repeats) or runAt (fires once)");
   }
 
-  const schedule = { name: name?.trim() || jobStatement[1].toUpperCase(), jcl };
+  const schedule = { name: name?.trim() || jobName, jcl };
   if (cron !== undefined) {
     const error = cronError(cron);
     if (error) throw new ScheduleError(400, error);

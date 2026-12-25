@@ -1,9 +1,8 @@
 import express from "express";
 import { defaultEnvironment } from "../lib/environment-scope.js";
+import { JOB_STATEMENT_ERROR, jobNameOf } from "../lib/jcl.js";
 import { ChainError } from "../lib/jobChains.js";
 
-// Same JOB statement rule as schedules; its job name becomes the step's name.
-const JOB_STATEMENT = /^\/\/([A-Z@#$][A-Z0-9@#$]{0,7})[ \t]+JOB(?:[ \t,]|$)/im;
 const CHAIN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_STEPS = 20;
 
@@ -35,9 +34,9 @@ function parseSteps(body, stepFields) {
       if (error) throw new ChainError(400, `${label}: ${error}`);
     }
 
-    const jobStatement = typeof step.jcl === "string" ? JOB_STATEMENT.exec(step.jcl) : null;
-    if (!jobStatement) throw new ChainError(400, `${label}: jcl must be a string containing a valid JOB statement`);
-    return { ...step, name: jobStatement[1].toUpperCase() };
+    const name = jobNameOf(step.jcl);
+    if (!name) throw new ChainError(400, `${label}: ${JOB_STATEMENT_ERROR}`);
+    return { ...step, name };
   });
 }
 

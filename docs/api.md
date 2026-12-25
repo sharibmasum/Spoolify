@@ -132,7 +132,8 @@ Common status codes:
 
 Body:
 
-- `jcl` (required): nonempty JCL string containing a JOB statement.
+- `jcl` (required): JCL string containing a valid JOB statement. See "The JOB
+  statement check".
 - `owner` (optional, mock only): 1–8 characters, starting with a letter, `@`, `#`,
   or `$`, followed by letters, digits, `@`, `#`, or `$`. Defaults to SHARIB.
 - `mockResult` (optional, mock only): `CC 0000`, `CC 0008`, `JCL ERROR`,
@@ -143,9 +144,22 @@ Body:
   `https` URL of at most 2048 characters, with no user name or password in it.
   Anything else is a `400` and the job is not submitted. See "Job callback".
 
-Job names follow the same character rules as owner names.
-Names and owners are normalized to uppercase.
-The mock checks for a JOB statement; it does not fully validate or execute JCL.
+Owners are normalized to uppercase.
+
+### The JOB statement check
+
+Every route that takes JCL (jobs, schedules, chains) checks it the same way on
+both servers (`server/lib/jcl.js`, SPOOL-65). One line must be
+`//NAME JOB`, followed by a space or the end of the line:
+
+- `NAME` is 1–8 characters, starting with a letter, `@`, `#` or `$`, followed by
+  letters, digits, `@`, `#` or `$`.
+- It must be uppercase, as z/OS requires. Spoolify doesn't uppercase it for you,
+  because that would also change the job's in-stream data.
+
+Anything else is a `400` when the job, schedule or chain is created, and nothing
+is submitted. Neither server checks the rest of the JCL. JES does that on the
+real one, and the mock runs whatever it is given.
 
 Example request:
 
