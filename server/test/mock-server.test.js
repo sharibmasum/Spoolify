@@ -36,7 +36,13 @@ const MOCK_RUN_TIMEOUT_MS = 15000;
 // A fake z/OSMF: jobs keyed by JES ID, in z/OSMF's own field names.
 const zosmf = vi.hoisted(() => ({ jobs: new Map(), next: 70001 }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@zowe/zos-jobs-for-zowe-sdk", () => ({
+// Spool content is read through the core SDK's REST client.
+vi.mock("@zowe/core-for-zowe-sdk", async (importOriginal) => ({
+  ...(await importOriginal()),
+  ZosmfRestClient: { getExpectString: async () => "IEF142I STEP1" },
+}));
+vi.mock("@zowe/zos-jobs-for-zowe-sdk", async (importOriginal) => ({
+  JobsConstants: (await importOriginal()).JobsConstants,
   SubmitJobs: {
     submitJcl: vi.fn(async (session, jcl) => {
       const jobname = /^\/\/(\S+)\s+JOB/m.exec(jcl)[1].toUpperCase();
