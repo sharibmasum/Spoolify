@@ -564,3 +564,30 @@ describe("contract parity: the JOB statement check (SPOOL-65)", () => {
     }
   });
 });
+
+describe("contract parity: bodies that can't be read (SPOOL-66)", () => {
+  const tooBig = JSON.stringify({ jcl: "x".repeat(1.1 * 1024 * 1024) });
+
+  test.each([
+    ["POST", "/api/jobs"],
+    ["POST", "/api/chains"],
+    ["POST", "/api/schedules"],
+    ["PATCH", "/api/schedules/1"],
+    ["POST", "/api/login"],
+    ["POST", "/api/keys"],
+    ["POST", "/api/notifications"],
+    ["PATCH", "/api/users/TESTER"],
+    ["POST", "/api/orgs"],
+  ])("%s %s says the same for bad JSON and for a body over 1 MiB", async (method, path) => {
+    const invalid = { status: 400, body: { error: "Invalid JSON body" } };
+    for (const body of ["{bad", '{"jcl": "x"', "nope"]) expect(await askBoth(method, path, body)).toEqual([invalid, invalid]);
+    const large = { status: 413, body: { error: "Request body exceeds 1 MiB" } };
+    expect(await askBoth(method, path, tooBig)).toEqual([large, large]);
+  });
+
+  test("a path that can't be decoded is a 400 on both, not a server error", async () => {
+    const [mock, real] = await askBoth("GET", "/api/jobs/%E0%A4%A");
+    expect(real.status).toBe(400);
+    expect(mock).toEqual(real);
+  });
+});
