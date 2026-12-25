@@ -230,6 +230,11 @@ export const MIGRATIONS = [
      revoked_at TEXT
    );
    CREATE INDEX api_keys_org ON api_keys (org_id);`,
+
+  // 11: job callbacks (SPOOL-53, FR-26). callback_url is where to send the finished
+  // job, encrypted like a webhook URL. It is cleared once that has been done.
+  `ALTER TABLE job_history ADD COLUMN callback_url TEXT;
+   CREATE INDEX job_history_callback ON job_history (source) WHERE callback_url IS NOT NULL;`,
 ];
 
 db.transaction(() => {
@@ -261,10 +266,10 @@ const DEFAULT_SCOPE = { environmentId: DEFAULT_ENVIRONMENT_ID, orgId: DEFAULT_OR
 const insertJob = db.prepare(
   `INSERT INTO job_history
      (api_id, job_id, name, owner, status, return_code, jcl, source, submitted_at, schedule_id, chain_id, chain_step,
-      environment_id, org_id)
+      environment_id, org_id, callback_url)
    VALUES
      (@id, @jobId, @name, @owner, @status, @returnCode, @jcl, @source, @now, @scheduleId, @chainId, @chainStep,
-      @environmentId, @orgId)`
+      @environmentId, @orgId, @callback)`
 );
 // Archives every current row older than the newest @limit current rows.
 const archivePastLimit = db.prepare(
@@ -373,10 +378,11 @@ function announceFinished(finished) {
 // job is the shared API job shape (docs/api.md); source is "mock" or "mainframe".
 // tags say where the job ran (environmentId, orgId) and what submitted it:
 // scheduleId for the scheduler, chainId and chainStep (0-based) for a job chain.
+// callback is the job's encrypted callback URL, if it has one (job-callbacks.js).
 export const recordSubmitted = safely(
   "insert",
-  (job, jcl, source, { scheduleId = null, chainId = null, chainStep = null, ...scope } = {}) =>
-    recordSubmittedTx(job, jcl, source, { scheduleId, chainId, chainStep, ...DEFAULT_SCOPE, ...scope })
+  (job, jcl, source, { scheduleId = null, chainId = null, chainStep = null, callback = null, ...scope } = {}) =>
+    recordSubmittedTx(job, jcl, source, { scheduleId, chainId, chainStep, callback, ...DEFAULT_SCOPE, ...scope })
 );
 
 // Brings history up to date with jobs the server has just seen. Jobs with no
@@ -386,6 +392,42 @@ export const recordStatus = safely("update", (jobOrJobs, source) => {
   const finished = recordStatusesTx(Array.isArray(jobOrJobs) ? jobOrJobs : [jobOrJobs], source);
   announceFinished(finished);
 });
+
+// Jobs submitted since the given ISO time that haven't been seen to finish, for
+// job-watcher.js. A row with no environment has no mainframe to ask.
+export function listUnfinishedJobs(source, since) {
+  return db
+    .prepare(
+      `SELECT id, api_id, environment_id FROM job_history
+       WHERE source = ? AND finished_at IS NULL AND submitted_at >= ? AND environment_id IS NOT NULL ORDER BY id`
+    )
+    .all(source, since);
+}
+
+// Finished jobs whose callback hasn't been sent (SPOOL-53): { id, job, callback },
+// where job is the shared API job shape and callback is still encrypted.
+export function listDueCallbacks(source) {
+  return db
+    .prepare("SELECT * FROM job_history WHERE source = ? AND callback_url IS NOT NULL AND finished_at IS NOT NULL")
+    .all(source)
+    .map((row) => ({
+      id: row.id,
+      callback: row.callback_url,
+      job: {
+        id: row.api_id,
+        jobId: row.job_id,
+        name: row.name,
+        owner: row.owner,
+        status: row.status,
+        returnCode: row.return_code,
+        environmentId: row.environment_id,
+      },
+    }));
+}
+
+export function clearCallback(id) {
+  db.prepare("UPDATE job_history SET callback_url = NULL WHERE id = ?").run(id);
+}
 
 function toHistoryJob(row, { withJcl = false } = {}) {
   const job = {

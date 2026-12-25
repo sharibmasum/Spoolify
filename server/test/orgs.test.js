@@ -355,7 +355,9 @@ describe("migrating an existing install (NFR-01)", () => {
                 org_id: DEFAULT_ORG_ID,
                 ...(table === "users" ? {} : { environment_id: "env_default" }),
               }));
-        const expected = table === "users" ? withOrg.map((row) => ({ ...row, platform_admin: 0 })) : withOrg;
+        // Columns later migrations add, with the value an old row gets.
+        const added = { users: { platform_admin: 0 }, job_history: { callback_url: null } }[table];
+        const expected = withOrg.map((row) => ({ ...row, ...added }));
         expect(after, table).toEqual(expected);
       }
       migrated.db.close();
