@@ -133,7 +133,9 @@ app.use(createKeyRouter(mockKeyStore, { currentUser: mockUser }));
 // with one environment, as a migrated real install does. Environments are always
 // healthy and their credentials are checked for shape, then dropped.
 const startedAt = new Date().toISOString();
-const mockOrgs = new Map([[DEFAULT_ORG_ID, { id: DEFAULT_ORG_ID, name: "Default", createdAt: startedAt }]]);
+// AI assist starts on in the mock's default organization, for demos: its answers are
+// canned and nothing leaves the machine. New ones start with it off, as on the real server.
+const mockOrgs = new Map([[DEFAULT_ORG_ID, { id: DEFAULT_ORG_ID, name: "Default", createdAt: startedAt, aiEnabled: true }]]);
 const mockEnvironments = [
   {
     id: DEFAULT_ENVIRONMENT_ID,
@@ -148,12 +150,17 @@ const mockId = (prefix) => `${prefix}_${randomBytes(4).toString("hex")}`;
 
 const mockEnvironmentStore = {
   createOrganization(name) {
-    const org = { id: mockId("org"), name, createdAt: new Date().toISOString() };
+    const org = { id: mockId("org"), name, createdAt: new Date().toISOString(), aiEnabled: false };
     mockOrgs.set(org.id, org);
     return org;
   },
   getOrganization: (id) => mockOrgs.get(id) ?? null,
   listOrganizations: () => [...mockOrgs.values()],
+  setAiEnabled(id, aiEnabled) {
+    const org = { ...mockOrgs.get(id), aiEnabled };
+    mockOrgs.set(id, org);
+    return org;
+  },
   listEnvironments: (orgId) => mockEnvironments.filter((env) => env.orgId === orgId),
   getEnvironment: (id) => mockEnvironments.find((env) => env.id === id) ?? null,
   async createEnvironment(orgId, { name, zosmfBaseUrl }) {
@@ -550,7 +557,9 @@ app.delete("/api/jobs/:id", open, findJob, (req, res) => {
 // The built-in mock LLM, so AI assist works with no .env; a real LLM_API_KEY uses the real provider.
 app.use(
   createAiRouter(createLlm({ useMock: true }), {
+    read: open,
     write: open,
+    aiEnabled: (orgId) => mockOrgs.get(orgId).aiEnabled,
     async loadJob(req) {
       const job = requestedJob(req);
       if (!job) {

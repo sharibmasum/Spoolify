@@ -111,11 +111,12 @@ async function startReal() {
     SPOOLIFY_SECRET_KEY: "ab".repeat(32),
   });
 
-  const [{ default: bcrypt }, { saveUser, getEnvironment }] = await Promise.all([
+  const [{ default: bcrypt }, { saveUser, getEnvironment, setOrganizationAi }] = await Promise.all([
     import("bcryptjs"),
     import("../lib/db.js"),
   ]);
   saveUser("TESTER", bcrypt.hashSync("parity-pass-123", 4));
+  setOrganizationAi("org_default", true); // as the mock starts (SPOOL-77)
   await import("../index.js");
 
   for (let tries = 0; ; tries += 1) {

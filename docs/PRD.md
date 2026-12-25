@@ -229,9 +229,12 @@ Builds on the existing shapes in [docs/api.md](api.md); only additions/changes a
 {
   "id": "org_8f2c",
   "name": "Acme Insurance",
-  "createdAt": "2026-11-24T00:00:00Z"
+  "createdAt": "2026-11-24T00:00:00Z",
+  "aiEnabled": false
 }
 ```
+
+`aiEnabled` turns AI assist (FR-23/24) on for the organization. It is off by default, and an org admin changes it (SPOOL-77).
 
 ### 9.2 Environment
 
@@ -299,6 +302,7 @@ Full detail goes in [docs/api.md](api.md) as each ships; this is the shape of wh
 |---|---|---|
 | `POST /api/orgs` / `GET /api/orgs/:id` | Create/read an organization | admin (platform) to create; org member or platform admin to read |
 | `GET /api/orgs` | List visible organizations with the caller's role in each | signed in |
+| `PATCH /api/orgs/:id` | Turn AI assist on or off for the organization | org admin |
 | `POST /api/orgs/:id/environments` | Register a z/OSMF environment | org admin |
 | `GET /api/orgs/:id/environments` | List an organization's environments (§9.2 shape, never credentials) | org member |
 | `POST /api/orgs/:id/invites` | Invite a user with a role | org admin |

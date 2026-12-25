@@ -13,6 +13,7 @@ import {
   listEnvironments,
   listOrganizations,
   recordEnvironmentCheck,
+  setOrganizationAi,
 } from "./db.js";
 
 // Organizations and environments for the real server (SPOOL-38, FR-17/18).
@@ -102,7 +103,7 @@ export function probeZosmf(baseUrl, { username, password }, { timeoutMs = PROBE_
 // ---- API shapes (PRD §9.1, §9.2). Credentials never leave this module.
 
 export function toApiOrganization(row) {
-  return { id: row.id, name: row.name, createdAt: row.created_at };
+  return { id: row.id, name: row.name, createdAt: row.created_at, aiEnabled: row.ai_enabled === 1 };
 }
 
 export function toApiEnvironment(row) {
@@ -149,6 +150,10 @@ export function createEnvironmentStore({ probe = probeZosmf } = {}) {
     getOrganization(id) {
       const row = getOrganization(id);
       return row ? toApiOrganization(row) : null;
+    },
+
+    setAiEnabled(id, enabled) {
+      return toApiOrganization(setOrganizationAi(id, enabled));
     },
 
     listOrganizations() {

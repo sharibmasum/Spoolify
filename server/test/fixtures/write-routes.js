@@ -45,6 +45,7 @@ export function writeRoutes({ scheduleId, chainId, orgId, jobId = "JOB00001", hi
     ],
     management: [
       ["POST", "/api/orgs/:id/environments", `/api/orgs/${orgId}/environments`, environmentBody("mgmt")],
+      ["PATCH", "/api/orgs/:id", `/api/orgs/${orgId}`, { aiEnabled: true }],
       ["PATCH", "/api/users/:username", `/api/users/${username}`, { role: "operator" }],
       ["POST", "/api/keys", "/api/keys", { name: "ci", role: "operator" }],
       ["DELETE", "/api/keys/:id", `/api/keys/${keyId}`],

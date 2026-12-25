@@ -26,12 +26,38 @@ model or provider; `server/test/llm.test.js` fails if one does.
 
 Environment variables (in `server/.env`, never committed):
 
-- `LLM_API_KEY`: the provider's API key. **AI assist is off until this is set.**
+- `LLM_API_KEY`: the provider's API key. **AI assist is off until this is set** and
+  an organization turns it on (next section).
 - `LLM_PROVIDER`, `LLM_MODEL`: optional. They override `provider` and `model`
   for one machine, e.g. to try another model, without editing the pinned file.
 
 The real server reads `server/.env` at startup. A bad `config/llm.yaml` stops
 startup with a message naming the bad setting.
+
+## Turning it on for an organization (SPOOL-77)
+
+Each organization has its own switch, `aiEnabled`, and it starts **off**. An
+admin of the organization (or a platform admin) changes it with
+`PATCH /api/orgs/:id` ([api.md](api.md), section 36). There is no button for it in the
+web app yet. If the organization has no admin (users from before roles existed are
+operators), make one with `seed-user` ([auth.md](auth.md), "Setting roles"). From a
+terminal, for the default organization:
+
+```bash
+curl -c cookies.txt -H 'Content-Type: application/json' -d '{"username":"YOU","password":"..."}' http://localhost:4000/api/login
+curl -b cookies.txt -X PATCH -H 'Content-Type: application/json' -d '{"aiEnabled":true}' http://localhost:4000/api/orgs/org_default
+```
+
+While it is off, `GET /api/ai/status` says `enabled: false` for that
+organization's environments, so the dashboard shows no AI buttons, and both AI
+routes answer `403` before the job is read or anything is sent.
+
+**Decision: the existing default organization starts off too** (migration 13),
+as `docs/JIRA.md` asks. Turning it on sends job output to an outside provider, so
+an admin should choose that. An install that already used AI assist has to turn
+it on once after upgrading. The **mock's** default organization starts on,
+because its answers are canned and nothing leaves the machine. If you set
+`LLM_API_KEY` for the mock, job text does go to the provider.
 
 ## The mock provider
 
@@ -247,8 +273,3 @@ against, and each failed:
 - the suggest-fix route posting the fix to the server's own `POST /api/jobs`;
 - the AI path calling `SubmitJobs.submitJcl` directly;
 - the web panel submitting a suggestion when it arrives.
-
-## Not built yet
-
-- The "off by default per organization" switch. It is a follow-up to RA-04,
-  now that organizations exist (CC-04).

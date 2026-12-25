@@ -8,7 +8,7 @@ const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute:
 
 // AI assist for a finished job, inside OutputViewer: "Explain this job"
 // (RA-04, FR-23) and "Suggest a fix" (RA-05, FR-24). Shown only when the
-// server's AI assist is on. Every answer is marked as AI-generated, and a
+// server's AI assist is on for this environment's organization (SPOOL-77). Every answer is marked as AI-generated, and a
 // failed call says so plainly, never a blank (NFR-04). Like the server, it
 // needs an operator or admin in the selected environment's organization, so
 // viewers don't see it (SPOOL-55).
@@ -27,13 +27,13 @@ export default function AiExplain({ job, onOpenJcl }) {
 
   useEffect(() => {
     let cancelled = false;
-    getAiStatus()
+    getAiStatus(environmentId)
       .then((status) => !cancelled && setEnabled(Boolean(status?.enabled)))
       .catch(() => !cancelled && setEnabled(false));
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [environmentId]);
 
   if (!enabled || !canOperate) return null;
 

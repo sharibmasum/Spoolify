@@ -184,9 +184,10 @@ export function cancelChain(id, environmentId) {
   return request(environmentPath(`${chainPath(id)}/cancel`, environmentId), { method: "POST" });
 }
 
-// AI assist (docs/ai-assist.md): { enabled, provider, model }.
-export function getAiStatus() {
-  return request("/api/ai/status");
+// AI assist (docs/ai-assist.md): { enabled, provider, model }. enabled is false if the
+// environment's organization has it off.
+export function getAiStatus(environmentId) {
+  return request(environmentPath("/api/ai/status", environmentId));
 }
 
 // "Explain this job" (FR-23): { jobId, summary, suggestedJcl, model, generatedAt }.

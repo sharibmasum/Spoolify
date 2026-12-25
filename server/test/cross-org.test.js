@@ -192,6 +192,8 @@ beforeAll(async () => {
   await waitFor(async () => (await fetch(`${base}/api/health`)).ok, "the real server");
   real = client(base);
   for (const org of [ORG_A, ORG_B]) for (const role of ["admin", "operator", "viewer"]) await real.login(org[role]);
+  // AI assist is off by default (SPOOL-77), which would answer 403 for every job ID.
+  db.prepare("UPDATE organizations SET ai_enabled = 1").run();
   inA = await createOneOfEach(real, ORG_A.operator, ORG_A.environmentId);
   inB = await createOneOfEach(real, ORG_B.operator, ORG_B.environmentId);
 }, 30000);
@@ -361,6 +363,7 @@ describe("the mock server keeps organizations' environments apart too", () => {
       const org = (await mock.call("MOCKER", "POST", "/api/orgs", { name })).body;
       const [, , path, body] = writeRoutes({ orgId: org.id }).management[0];
       envs[name] = (await mock.call("MOCKER", "POST", path, body)).body.id;
+      await mock.call("MOCKER", "PATCH", `/api/orgs/${org.id}`, { aiEnabled: true });
     }
     first = await createOneOfEach(mock, "MOCKER", envs.one);
     second = await createOneOfEach(mock, "MOCKER", envs.two);

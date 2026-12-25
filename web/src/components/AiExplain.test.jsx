@@ -37,7 +37,7 @@ describe("AiExplain", () => {
   it("shows nothing when AI assist is off", async () => {
     getAiStatus.mockResolvedValue({ enabled: false });
     const { container } = renderPanel();
-    await vi.waitFor(() => expect(getAiStatus).toHaveBeenCalled());
+    await vi.waitFor(() => expect(getAiStatus).toHaveBeenCalledWith("env_test")); // whose organization decides (SPOOL-77)
     expect(container.textContent).toBe("");
   });
 

@@ -358,11 +358,14 @@ app.delete(
 app.use(createOrgRouter(environments, { currentUser }));
 app.use(createUserRouter({ setRole: setMemberRole, currentUser }));
 app.use(createKeyRouter(apiKeys, { currentUser }));
-// AI assist: off until LLM_API_KEY is set in server/.env (docs/ai-assist.md).
+// AI assist: off until LLM_API_KEY is set in server/.env and an organization's admin
+// turns it on (docs/ai-assist.md).
 // Explaining a job or suggesting a fix needs an operator, like the other job actions.
 app.use(
   createAiRouter(createLlm(), {
+    read,
     write,
+    aiEnabled: (orgId) => environments.getOrganization(orgId).aiEnabled,
     // Only the spool files the AI uses are read (lib/explain.js). The JCL is the
     // one recorded when Spoolify submitted the job.
     async loadJob(req) {
