@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { getCurrentUser, login } from "../lib/api.js";
 
-export default function Login({ onLoggedIn }) {
+// notice: why the login screen is showing, if there is something to say.
+export default function Login({ onLoggedIn, notice }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loggingIn, setLoggingIn] = useState(false);
@@ -33,6 +34,7 @@ export default function Login({ onLoggedIn }) {
     <main className="page-shell__container">
       <form className="submit-form" onSubmit={handleSubmit}>
         <h1 className="submit-form__title">Log in to Spoolify</h1>
+        {notice && <p className="submit-form__message" role="status">{notice}</p>}
 
         <label htmlFor="login-username">Username</label>
         <input

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Login from "./components/Login.jsx";
-import { getCurrentUser, listEnvironments, listOrganizations, logout } from "./lib/api.js";
+import { getCurrentUser, listEnvironments, listOrganizations, logout, onAccessDenied } from "./lib/api.js";
 import { EnvironmentContext, useCanOperate } from "./lib/environment.js";
 import Header from "./components/Header.jsx";
 import PageShell from "./components/PageShell.jsx";
@@ -22,6 +22,9 @@ export default function App() {
   const [user, setUser] = useState(undefined);
   const [sessionError, setSessionError] = useState(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [sessionEnded, setSessionEnded] = useState(false);
+  const userRef = useRef(user);
+  userRef.current = user;
 
   useEffect(() => {
     let active = true;
@@ -38,6 +41,48 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  // The session can end or change behind the page's back: it expires, the server
+  // restarts, or another tab logs in as someone else. So ask who is logged in again
+  // when the page is looked at, and when a request is refused (SPOOL-68).
+  useEffect(() => {
+    async function checkSession(refused) {
+      if (!userRef.current) return;
+      let latest;
+      try {
+        latest = await getCurrentUser();
+      } catch {
+        return; // no answer says nothing about the session
+      }
+      const shown = userRef.current;
+      if (!shown) return; // logged out while asking
+      if (!latest) {
+        setSessionEnded(true);
+        setUser(null);
+      } else if (refused || ["username", "orgId", "role"].some((field) => latest[field] !== shown[field])) {
+        // A new object makes the dashboard load the user's organizations and roles again.
+        setUser(latest);
+      }
+    }
+
+    const onLook = () => {
+      if (document.visibilityState === "visible") checkSession(false);
+    };
+    const stopListening = onAccessDenied(() => checkSession(true));
+    window.addEventListener("focus", onLook);
+    document.addEventListener("visibilitychange", onLook);
+    return () => {
+      stopListening();
+      window.removeEventListener("focus", onLook);
+      document.removeEventListener("visibilitychange", onLook);
+    };
+  }, []);
+
+  function handleLoggedIn(newUser) {
+    setSessionEnded(false);
+    setSessionError(null);
+    setUser(newUser);
+  }
 
   async function handleLogout() {
     setSessionError(null);
@@ -61,10 +106,15 @@ export default function App() {
     );
   }
 
-  if (!user) return <Login onLoggedIn={setUser} />;
+  if (!user) {
+    return (
+      <Login onLoggedIn={handleLoggedIn} notice={sessionEnded ? "Your session ended. Log in again." : null} />
+    );
+  }
 
   return (
     <SignedInDashboard
+      key={user.username}
       user={user}
       onLogout={handleLogout}
       loggingOut={loggingOut}
@@ -94,7 +144,9 @@ function SignedInDashboard({ user, onLogout, loggingOut, sessionError }) {
           }
           return { ...org, environments };
         }));
-        if (active) setGroups(groups.filter((org) => org.environments.length > 0));
+        if (!active) return;
+        setGroups(groups.filter((org) => org.environments.length > 0));
+        setError(null);
       } catch (err) {
         if (active) setError(err.message);
       }
@@ -104,11 +156,13 @@ function SignedInDashboard({ user, onLogout, loggingOut, sessionError }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [user]);
 
+  // The selected environment is dropped if the user can no longer see it.
+  const organizationOf = (id) => groups?.find((org) => org.environments.some((env) => env.id === id));
   const firstGroup = groups?.find((org) => org.id === user.orgId) ?? groups?.[0];
-  const environmentId = selection ?? firstGroup?.environments[0].id;
-  const organization = groups?.find((org) => org.environments.some(({ id }) => id === environmentId));
+  const environmentId = organizationOf(selection) ? selection : firstGroup?.environments[0].id;
+  const organization = organizationOf(environmentId);
 
   return (
     <div className="page-shell">
