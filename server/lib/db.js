@@ -213,6 +213,23 @@ export const MIGRATIONS = [
      last_delivery_at TEXT
    );
    CREATE INDEX notification_targets_org ON notification_targets (org_id, scope);`,
+
+  // 10: service-account API keys (SPOOL-52, FR-25). A key belongs to one
+  // organization and has one role there, like a user. Only the key's SHA-256 hash is
+  // stored; prefix is the part the API shows. A revoked key keeps its row.
+  `CREATE TABLE api_keys (
+     id TEXT PRIMARY KEY,
+     org_id TEXT NOT NULL REFERENCES organizations (id),
+     name TEXT NOT NULL,
+     role TEXT NOT NULL CHECK (role IN ('viewer', 'operator', 'admin')),
+     prefix TEXT NOT NULL,
+     hash TEXT NOT NULL UNIQUE,
+     created_by TEXT NOT NULL REFERENCES users (username),
+     created_at TEXT NOT NULL,
+     last_used_at TEXT,
+     revoked_at TEXT
+   );
+   CREATE INDEX api_keys_org ON api_keys (org_id);`,
 ];
 
 db.transaction(() => {
@@ -724,4 +741,40 @@ export function recordNotificationDelivery(id, { status, attempts, lastError = n
      WHERE id = ?`
   ).run(status, attempts, status === "failed" ? lastError : null, now(), id);
   return getNotificationTarget(id);
+}
+
+// ---- API keys (SPOOL-52). Rows are returned as stored; api-keys.js shapes them.
+
+// fields: id, orgId, name, role, prefix, hash, createdBy.
+export function insertApiKey(fields) {
+  db.prepare(
+    `INSERT INTO api_keys (id, org_id, name, role, prefix, hash, created_by, created_at)
+     VALUES (@id, @orgId, @name, @role, @prefix, @hash, @createdBy, @now)`
+  ).run({ ...fields, now: now() });
+  return db.prepare("SELECT * FROM api_keys WHERE id = ?").get(fields.id);
+}
+
+export function listApiKeys(orgId) {
+  return db.prepare("SELECT * FROM api_keys WHERE org_id = ? ORDER BY created_at, rowid").all(orgId);
+}
+
+// The key with this hash if it still works, with its last use noted (to the minute,
+// so a busy key doesn't write on every request).
+export function useApiKey(hash) {
+  const row = db.prepare("SELECT * FROM api_keys WHERE hash = ? AND revoked_at IS NULL").get(hash);
+  if (!row) return null;
+  const minuteAgo = new Date(Date.now() - 60 * 1000).toISOString();
+  if (!row.last_used_at || row.last_used_at < minuteAgo) {
+    db.prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?").run(now(), row.id);
+  }
+  return row;
+}
+
+// Returns false if the organization has no such key. Revoking twice keeps the first time.
+export function revokeApiKey(id, orgId) {
+  return (
+    db
+      .prepare("UPDATE api_keys SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ? AND org_id = ?")
+      .run(now(), id, orgId).changes > 0
+  );
 }
