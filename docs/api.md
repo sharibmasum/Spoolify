@@ -432,7 +432,10 @@ data: {"error":"Mainframe login failed. Live updates are stopped until the serve
 ```
 
 The connection stays open but no more job updates arrive, so clients should
-tell the user. Reconnecting does not help until the server restarts.
+tell the user. Reconnecting does not help until the server restarts. Don't poll
+`GET /api/jobs` instead: each call sends the rejected login again, which can lock
+the mainframe account. The web app keeps the connection open, shows the message,
+and recovers when a restart drops the connection.
 
 To simulate this on the mock, connect with `GET /api/stream?mockStreamStopped=true`.
 

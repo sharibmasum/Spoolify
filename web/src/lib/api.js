@@ -3,10 +3,15 @@
 // Leave VITE_API_URL unset in dev to go through the Vite proxy (see
 // vite.config.js), or set it to e.g. http://localhost:4000 when the server
 // sends CORS headers.
-const API_URL = import.meta.env.VITE_API_URL ?? "";
+export const API_URL = import.meta.env.VITE_API_URL ?? "";
+
+function unreachable() {
+  return Object.assign(new Error("Can't reach the server."), { unreachable: true });
+}
 
 // Sends a request and returns the parsed JSON body. Throws an Error whose
-// message is safe to show on screen.
+// message is safe to show on screen, with the HTTP status if the API answered,
+// or with unreachable set if it didn't.
 export async function request(path, options) {
   let res;
   try {
@@ -15,24 +20,17 @@ export async function request(path, options) {
       credentials: "same-origin",
     });
   } catch {
-    throw new Error("Can't reach the server.");
+    throw unreachable();
   }
 
   if (res.status === 204) return null;
   const body = await res.json().catch(() => null);
 
   if (!res.ok) {
-    let message;
-    // The API returns errors as { "error": "..." }.
-    if (body?.error) {
-      message = body.error;
-    } else if (res.status >= 500) {
-      message = "Can't reach the server.";
-    } else {
-      message = `Request failed (HTTP ${res.status}).`;
-    }
-
-    const err = new Error(message);
+    // The API returns errors as { "error": "..." }. A 5xx without one comes from a
+    // proxy that couldn't reach it.
+    if (!body?.error && res.status >= 500) throw unreachable();
+    const err = new Error(body?.error ?? `Request failed (HTTP ${res.status}).`);
     err.status = res.status;
     throw err;
   }
@@ -48,6 +46,10 @@ export function environmentPath(path, environmentId) {
 
 function jobPath(id) {
   return `/api/jobs/${encodeURIComponent(id)}`;
+}
+
+export function listJobs(environmentId) {
+  return request(environmentPath("/api/jobs", environmentId));
 }
 
 export function submitJob(jcl, environmentId) {
