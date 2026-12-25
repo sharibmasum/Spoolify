@@ -92,6 +92,13 @@
   gap: var(--space-3);
 }
 
+/* Names can be 100 characters with no spaces. Wrap them, so they can be read in full. */
+.schedule-list__row .job-list__cell--name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .schedule-list__cell--time {
   color: var(--color-text-muted);
   font-size: var(--text-sm);

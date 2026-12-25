@@ -176,7 +176,10 @@ function ScheduleForm({ onCreated }) {
                   value={value}
                   checked={mode === value}
                   disabled={saving}
-                  onChange={() => setMode(value)}
+                  onChange={() => {
+                    setMode(value);
+                    setError(null); // it was about the other mode's field
+                  }}
                 />
                 {label}
               </label>
