@@ -107,7 +107,8 @@ Errors use this shape:
 
 Common status codes:
 
-- `400 Bad Request`: invalid JSON, request fields, or query parameters.
+- `400 Bad Request`: invalid JSON (`Invalid JSON body`), request fields, or query
+  parameters.
 - `400 Bad Request` also: `environmentId` is missing while the caller's
   organization has more than one environment, or is not a string.
 - `401 Unauthorized`: an unknown or revoked API key; or, on the real server only,
@@ -119,7 +120,7 @@ Common status codes:
   entry in a different environment is also `404`.
 - `409 Conflict`: the job has already finished, so it cannot be canceled; or
   the caller's organization has no environment yet.
-- `413 Payload Too Large`: request body exceeds 1 MiB.
+- `413 Payload Too Large`: the body is over 1 MiB (`Request body exceeds 1 MiB`).
 - `415 Unsupported Media Type`: POST request is not application/json.
 - `500 Internal Server Error`: unexpected server failure, or the environment
   has no usable mainframe connection (for example, the default environment was
