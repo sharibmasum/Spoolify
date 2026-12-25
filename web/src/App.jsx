@@ -12,6 +12,7 @@ import History from "./pages/History.jsx";
 import Chains from "./pages/Chains.jsx";
 import Scheduler from "./pages/Scheduler.jsx";
 import Datasets from "./pages/Datasets.jsx";
+import { newestFirst } from "./lib/jobs.js";
 import { useJobStream } from "./lib/useJobStream.js";
 
 // Header items that have a page. Others (Queues, Logs) do nothing yet.
@@ -183,7 +184,7 @@ function Dashboard({ page, setPage, environmentId }) {
       const list = prev ?? [];
       return list.some((job) => job.id === updated.id)
         ? list.map((job) => (job.id === updated.id ? { ...job, ...updated } : job))
-        : [updated, ...list];
+        : newestFirst([updated, ...list]);
     });
   }
 
@@ -191,7 +192,7 @@ function Dashboard({ page, setPage, environmentId }) {
     environmentId,
     onJob: upsertJob,
     onDelete: ({ id }) => setJobs((prev) => prev && prev.filter((job) => job.id !== id)),
-    onSnapshot: (list) => setJobs(list),
+    onSnapshot: (list) => setJobs(newestFirst(list)),
   });
 
   const selectedJob = jobs?.find((job) => job.id === selectedJobId);
