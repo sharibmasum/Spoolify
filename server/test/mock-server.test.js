@@ -27,6 +27,7 @@ const HISTORY_FIELDS = [
   "chainId",
   "chainStep",
   "archivedAt",
+  "idReused",
 ];
 // docs/api.md §1: the values mockResult accepts, and the default.
 const MOCK_RESULTS = ["CC 0000", "CC 0008", "JCL ERROR", "ABEND S0C7"];
