@@ -39,7 +39,7 @@ export default function History({ onRerun, onOpenSuggestion }) {
   const [page, setPage] = useState(0);
   const [selectedHistoryId, setSelectedHistoryId] = useState(null);
   const [rerunningId, setRerunningId] = useState(null);
-  const [rerunError, setRerunError] = useState(null);
+  const [actionError, setActionError] = useState(null);
 
   // Ask the server for matching rows whenever the filters change.
   useEffect(() => {
@@ -59,23 +59,37 @@ export default function History({ onRerun, onOpenSuggestion }) {
     };
   }, [environmentId, filters, reloadKey]);
 
+  // Reads the row again first: a newer job may have taken its job ID since the list
+  // loaded, and then the server's output for that ID is not this job's (SPOOL-70).
+  async function handleOpen(row) {
+    setActionError(null);
+    try {
+      const { jcl, ...latest } = await getHistoryEntry(row.historyId, environmentId);
+      setRows((prev) => prev?.map((r) => (r.historyId === latest.historyId ? latest : r)));
+      setSelectedHistoryId(latest.historyId);
+    } catch (err) {
+      setActionError(`Couldn't open ${row.name}: ${err.message}`);
+    }
+  }
+
   async function handleRerun(row) {
-    setRerunError(null);
+    setActionError(null);
     setRerunningId(row.historyId);
     try {
       const entry = await getHistoryEntry(row.historyId, environmentId);
       if (!entry?.jcl) throw new Error("This entry has no saved JCL.");
       onRerun(entry.jcl, entry);
     } catch (err) {
-      setRerunError(`Couldn't load the JCL for ${row.name}: ${err.message}`);
+      setActionError(`Couldn't load the JCL for ${row.name}: ${err.message}`);
       setRerunningId(null);
     }
   }
 
-  // The viewer may refresh an unfinished job; keep its row in step.
+  // The viewer may refresh an unfinished job; keep its row in step. Other rows can
+  // have the same job ID, so match the open row, not the ID.
   function updateRow(latest) {
     setRows((prev) =>
-      prev?.map((r) => (r.id === latest.id ? { ...r, status: latest.status, returnCode: latest.returnCode } : r))
+      prev?.map((r) => (r.historyId === selectedHistoryId ? { ...r, status: latest.status, returnCode: latest.returnCode } : r))
     );
   }
 
@@ -123,12 +137,12 @@ export default function History({ onRerun, onOpenSuggestion }) {
               role="button"
               tabIndex={0}
               aria-label={`View output for ${row.name} (${row.jobId})`}
-              onClick={() => setSelectedHistoryId(row.historyId)}
+              onClick={() => handleOpen(row)}
               onKeyDown={(e) => {
                 if (e.target !== e.currentTarget) return;
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
-                  setSelectedHistoryId(row.historyId);
+                  handleOpen(row);
                 }
               }}
             >
@@ -231,9 +245,9 @@ export default function History({ onRerun, onOpenSuggestion }) {
           The From date is after the To date, so nothing can match.
         </p>
       )}
-      {rerunError && (
+      {actionError && (
         <p className="history-message history-message--error" role="alert">
-          {rerunError}
+          {actionError}
         </p>
       )}
 
