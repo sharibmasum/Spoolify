@@ -1,6 +1,7 @@
 # Testing
 
 Automated tests for FR-14 (PRD §6). They run with no mainframe, no `.env` and no network.
+The server suite runs on SQLite, and on Postgres too when `TEST_DATABASE_URL` is set.
 
 ## Running
 
@@ -9,14 +10,22 @@ cd server && npm install && npm test
 cd web && npm install && npm test
 ```
 
+The server suite on Postgres ([database.md](database.md) starts one). Each test file
+makes its own new database there and leaves it behind, so use a server you can throw away:
+
+```bash
+cd server && TEST_DATABASE_URL=postgres://postgres:dev@127.0.0.1:5432/postgres npm test
+```
+
 `npm test` runs `vitest run` once in each package. `npx vitest` (no `run`) watches files and re-runs on change.
 
 ## CI
 
 `.github/workflows/unit-tests.yml` (RA-02, PRD NFR-07) runs on every pull
-request, as two parallel jobs:
+request, as three parallel jobs:
 
 - `server-tests`: `npm ci` and `npm test` in `server/`.
+- `server-tests-postgres`: the same suite on Postgres 16 (SPOOL-57).
 - `web-tests`: `npm ci` and `npm test` in `web/`.
 
 Each job times out after 5 minutes, so a run that breaks NFR-07's limit fails
@@ -29,18 +38,22 @@ container images ([deploy.md](deploy.md)).
 **Blocking merges needs branch protection, set by a repository admin** (the
 workflow can't do it itself). In GitHub: Settings → Branches → add a rule for
 `main` → turn on "Require status checks to pass before merging" → search for
-and add `server-tests` and `web-tests` (and `web-smoke` if the browser suite
+and add `server-tests`, `server-tests-postgres` and `web-tests` (and `web-smoke` if the browser suite
 should block too). A check only shows up in that search after it has run once
 on a PR.
 
 ## Layout
 
 - `server/vitest.config.js` — picks up `server/test/**/*.test.js` and loads `test/setup.js` first.
-- `server/test/setup.js` — points `SPOOLIFY_DB` at a fresh temp file before `lib/db.js` is imported, so tests never touch `server/spoolify.db`. Each test file gets its own database.
+- `server/test/setup.js` — points `SPOOLIFY_DB` at a fresh temp file before `lib/db.js` is imported, so tests never touch `server/spoolify.db`. Each test file gets its own database, on Postgres too.
+- `server/test/fixtures/scope.js` — the default organization and environment, which every call to a job, schedule or chain query must name. `fixtures/clock.js` — moves a fake clock forward while real queries finish.
 - Tests drive the real Express routers with [supertest](https://github.com/ladjs/supertest) (no port is opened) and call `lib/` modules directly where a route can't reach the behavior.
 
 | Suite | Covers |
 |---|---|
+| `test/database.test.js` | The query layer (SPOOL-57, docs/database.md): every job, schedule and chain function gives nothing to another organization or environment, changes nothing for it, and throws without a scope; overlapping changes (a job reported finished once, never reopened by a late status, one admin always left); transactions; and, on Postgres, the same tables, columns and indexes as SQLite |
+| `test/overlap.test.js` | Changes that arrive while a query is under way (SPOOL-57): canceling a chain between two steps or as it finishes, deleting a schedule while it resumes, a lost database when a schedule fires, a callback sent once |
+| `test/migrate-to-postgres.test.js` | `npm run migrate:postgres` as a person runs it (SPOOL-57; Postgres only): every row of an old install copied and the file unchanged, numbering that goes on after deleted rows, a database with data refused, nothing saved when a row fails |
 | `test/scheduler.test.js` | `/api/schedules` (create/list/get/pause/resume/delete/history, every documented `400`/`404`/`409`/`415`), firing of cron and one-off schedules, `lastError` set/clear, and restart re-arming (SPOOL-27) |
 | `test/chains.test.js` | `/api/chains` (start/list/get/cancel/history, every documented `400`/`404`/`409`/`415`), step transitions `pending`→`running`→`succeeded`/`failed`→`skipped` tail, the `CC 0004` pass threshold for every return-code kind, submit and lookup failures (401/404 stop without retry), the 30-minute step timeout, cancel leaving the running job to finish, and restart marking running chains failed (SPOOL-28) |
 | `test/job-stream.test.js` | Gate H2 controlled test for the real server's `GET /api/stream` (SPOOL-33): a 4-second `INPUT`→`ACTIVE`→`OUTPUT` job is seen status by status, each within 2s, at every start offset in the poll cycle; at the old 5s interval the skipped `ACTIVE` is reported as `missedStates`; JCL errors and canceled jobs (not flagged), changes the server published itself, and failed polls; `JOB_POLL_MS` parsing; the 401 stream stop |

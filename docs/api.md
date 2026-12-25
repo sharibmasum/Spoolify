@@ -449,8 +449,9 @@ to obtain the current state.
 
 ## Job history
 
-Every job submitted through `POST /api/jobs` is saved in a SQLite file,
-`server/spoolify.db`, which is created on first run and is gitignored.
+Every job submitted through `POST /api/jobs` is saved in the
+database: the SQLite file `server/spoolify.db`, which is created on first run and is
+gitignored, or Postgres ([database.md](database.md)).
 A row is written as soon as the job is submitted, and is updated as the job
 changes status, until it reaches `OUTPUT` with its final return code.
 
@@ -699,7 +700,7 @@ Errors: `401` if not logged in or the session has expired.
 
 Both servers can submit saved JCL on their own: once at a set time (`runAt`)
 or repeatedly on a cron timetable (`cron`). Schedules are stored in the same
-SQLite file as job history, so they survive a restart. Like history, the mock
+database as job history, so they survive a restart. Like history, the mock
 and the real server each see only their own schedules.
 
 Each fire goes through the same submit path as `POST /api/jobs` and is recorded
@@ -827,7 +828,7 @@ chain.
 
 Every step goes through the same submit path as `POST /api/jobs` and is
 recorded in job history, tagged with the chain's `id` and the step's position.
-Chains are stored in the same SQLite file as history, and the mock and the real
+Chains are stored in the same database as history, and the mock and the real
 server each see only their own.
 
 On the real server, starting and canceling a chain require a Spoolify

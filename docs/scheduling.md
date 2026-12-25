@@ -30,7 +30,7 @@ The API returns timestamps as UTC ISO strings.
 
 ## Runs and restarts
 
-Both servers store schedules in SQLite alongside job history. The real
+Both servers store schedules in the database ([database.md](database.md)) alongside job history. The real
 server and mock each load only their own schedules.
 
 At startup, the scheduler re-arms enabled schedules. An overdue enabled

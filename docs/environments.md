@@ -32,7 +32,7 @@ The server enforces organization visibility and the role needed by each route.
 
 ## Data model
 
-SQLite migration 6 in `server/lib/db.js`:
+SQLite migration 6 in `server/lib/migrations.js`:
 
 | Table / column | Notes |
 |---|---|
