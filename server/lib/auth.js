@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import { findUserByUsername, listMemberships } from "./db.js";
+import { asyncHandler } from "./error-handler.js";
 
 export const SESSION_COOKIE = "spoolify_session";
 const SESSION_MS = 24 * 60 * 60 * 1000;
@@ -42,10 +43,10 @@ function dropExpiredSessions() {
 }
 
 // POST /api/login
-export function login(req, res) {
+export const login = asyncHandler(async (req, res) => {
   const { username, password } = req.body ?? {};
   const name = normalizeUsername(username);
-  const user = name ? findUserByUsername(name) : null;
+  const user = name ? await findUserByUsername(name) : null;
   const passwordOk = bcrypt.compareSync(
     typeof password === "string" ? password : "",
     user?.password_hash ?? DUMMY_HASH
@@ -59,7 +60,7 @@ export function login(req, res) {
   sessions.set(token, { username: user.username, expiresAt: Date.now() + SESSION_MS });
   res.cookie(SESSION_COOKIE, token, { ...COOKIE_OPTIONS, maxAge: SESSION_MS });
   res.json({ username: user.username });
-}
+});
 
 // POST /api/logout
 export function logout(req, res) {
@@ -70,11 +71,11 @@ export function logout(req, res) {
 }
 
 // GET /api/me: the PRD §9.3 user shape, with the role in the user's organization.
-export function me(req, res) {
-  const user = currentUser(req);
+export const me = asyncHandler(async (req, res) => {
+  const user = await currentUser(req);
   if (!user) return res.status(401).json({ error: "Not logged in" });
   res.json({ username: user.username, orgId: user.orgId, role: user.role });
-}
+});
 
 // Middleware for routes that change things. Sets req.username for the handler.
 export function requireAuth(req, res, next) {
@@ -100,12 +101,12 @@ export function hasRole(role, minRole) {
 // platformAdmin, role, roles }, or null when not logged in. orgId is the
 // organization the user acts in, role is their role there (null if none), and
 // roles maps every organization they belong to onto their role in it.
-export function currentUser(req) {
+export async function currentUser(req) {
   if (req.apiKeyUser) return req.apiKeyUser;
   const session = sessionFor(req);
-  const user = session ? findUserByUsername(session.username) : null;
+  const user = session ? await findUserByUsername(session.username) : null;
   if (!user) return null;
-  const roles = listMemberships(user.username);
+  const roles = await listMemberships(user.username);
   return {
     username: user.username,
     orgId: user.org_id,
@@ -119,13 +120,13 @@ export function currentUser(req) {
 // 401 without a session, 403 unless the user has at least minRole in their own
 // organization. Sets req.username for the handler, like requireAuth.
 export function requireRole(minRole) {
-  return (req, res, next) => {
-    const user = currentUser(req);
+  return asyncHandler(async (req, res, next) => {
+    const user = await currentUser(req);
     if (!user) return res.status(401).json({ error: "Not logged in" });
     if (!hasRole(user.role, minRole)) {
       return res.status(403).json({ error: `This needs the ${minRole} role in your organization` });
     }
     req.username = user.username;
     next();
-  };
+  });
 }

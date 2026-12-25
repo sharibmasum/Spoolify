@@ -15,8 +15,8 @@ const NOT_CONFIGURED = "Mainframe connection is not configured";
 // its mainframe becomes the default environment at startup (environments.js).
 // The SDK needs a real Session instance; a plain object of the same fields fails
 // once a request is made.
-export function buildSession(environmentId) {
-  const row = getEnvironment(environmentId);
+export async function buildSession(environmentId) {
+  const row = await getEnvironment(environmentId);
   if (!row) {
     const hint =
       environmentId === DEFAULT_ENVIRONMENT_ID

@@ -115,13 +115,13 @@ async function startReal() {
     import("bcryptjs"),
     import("../lib/db.js"),
   ]);
-  saveUser("TESTER", bcrypt.hashSync("parity-pass-123", 4));
-  setOrganizationAi("org_default", true); // as the mock starts (SPOOL-77)
+  await saveUser("TESTER", bcrypt.hashSync("parity-pass-123", 4));
+  await setOrganizationAi("org_default", true); // as the mock starts (SPOOL-77)
   await import("../index.js");
 
   for (let tries = 0; ; tries += 1) {
     try {
-      if ((await fetch(`${realUrl}/api/health`)).ok && getEnvironment("env_default")) break;
+      if ((await fetch(`${realUrl}/api/health`)).ok && (await getEnvironment("env_default"))) break;
     } catch {
       // not listening yet
     }
@@ -393,8 +393,8 @@ describe("contract parity: roles (SPOOL-39)", () => {
     // On the real server PADM is the default organization's only admin. On the
     // mock everyone starts as an admin, and PVIEW is demoted below.
     const [{ default: bcrypt }, { saveUser }] = await Promise.all([import("bcryptjs"), import("../lib/db.js")]);
-    saveUser("PADM", bcrypt.hashSync("parity-pass-123", 4), { role: "admin" });
-    saveUser("PVIEW", bcrypt.hashSync("parity-pass-123", 4));
+    await saveUser("PADM", bcrypt.hashSync("parity-pass-123", 4), { role: "admin" });
+    await saveUser("PVIEW", bcrypt.hashSync("parity-pass-123", 4));
     const admin = await Promise.all([mockUrl, realUrl].map((base) => loginTo(base, "PADM", "parity-pass-123")));
     const viewer = await Promise.all([mockUrl, realUrl].map((base) => loginTo(base, "PVIEW", "parity-pass-123")));
 

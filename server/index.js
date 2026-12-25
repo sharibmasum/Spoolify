@@ -14,7 +14,7 @@ import { JOB_STATEMENT_ERROR, jobNameOf } from "./lib/jcl.js";
 import { createJobWatcher } from "./lib/job-watcher.js";
 import { createChainRunner } from "./lib/jobChains.js";
 import { handleError } from "./lib/error-handler.js";
-import { createEnvironmentScope } from "./lib/environment-scope.js";
+import { createEnvironmentScope, scopeOf } from "./lib/environment-scope.js";
 import { createEnvironmentStore, ensureDefaultEnvironment, startHealthChecks } from "./lib/environments.js";
 import { createEnvironmentStreams, POLL_MS } from "./lib/job-stream.js";
 import { EXPLAIN_DD_NAMES } from "./lib/explain.js";
@@ -163,12 +163,12 @@ const route = (handler, resource) => async (req, res) => {
 async function submitJcl(jcl, { owner, environmentId, ...tags }) {
   if (!jobNameOf(jcl)) throw new HttpError(400, JOB_STATEMENT_ERROR);
 
-  const job = await SubmitJobs.submitJcl(buildSession(environmentId), jcl);
+  const job = await SubmitJobs.submitJcl(await buildSession(environmentId), jcl);
   // Every job runs under the environment's shared mainframe account, so the owner
   // is the Spoolify user, never a value from the request body.
   const apiJob = toApiJob({ ...job, owner }, environmentId);
   publishJob(apiJob);
-  recordSubmitted(apiJob, jcl, HISTORY_SOURCE, { ...tags, environmentId });
+  await recordSubmitted(apiJob, jcl, HISTORY_SOURCE, { ...tags, environmentId });
   return apiJob;
 }
 
@@ -191,8 +191,8 @@ onJobFinished(sendCallbacks);
 
 // Each look at a job also brings its history row up to date, as GET /api/jobs/:id does.
 async function lookUpJob(id, environmentId) {
-  const job = toApiJob(await findJob(buildSession(environmentId), id).catch(asHttpError), environmentId);
-  recordStatus(job, HISTORY_SOURCE);
+  const job = toApiJob(await findJob(await buildSession(environmentId), id).catch(asHttpError), environmentId);
+  await recordStatus(job, HISTORY_SOURCE);
   return job;
 }
 
@@ -261,11 +261,11 @@ app.get(
 
     // Without an owner, z/OSMF returns the environment's mainframe user's jobs.
     const environmentId = req.environment.id;
-    const found = await GetJobs.getJobsByParameters(buildSession(environmentId), owner ? { owner } : {});
+    const found = await GetJobs.getJobsByParameters(await buildSession(environmentId), owner ? { owner } : {});
     const jobs = found.map((job) => toApiJob(job, environmentId));
-    res.json(jobs.filter((job) => (!name || job.name.includes(name)) && (!status || job.status === status)));
     // The mainframe cannot notify us when a job ends, so any fresh look at a job updates history.
-    recordStatus(jobs, HISTORY_SOURCE);
+    await recordStatus(jobs, HISTORY_SOURCE);
+    res.json(jobs.filter((job) => (!name || job.name.includes(name)) && (!status || job.status === status)));
   })
 );
 
@@ -274,9 +274,9 @@ app.get(
   read,
   route(async (req, res) => {
     const environmentId = req.environment.id;
-    const job = toApiJob(await findJob(buildSession(environmentId), req.params.id), environmentId);
+    const job = toApiJob(await findJob(await buildSession(environmentId), req.params.id), environmentId);
+    await recordStatus(job, HISTORY_SOURCE);
     res.json(job);
-    recordStatus(job, HISTORY_SOURCE);
   })
 );
 
@@ -284,15 +284,15 @@ app.get(
   "/api/jobs/:id/files",
   read,
   route(async (req, res) => {
-    const session = buildSession(req.environment.id);
+    const session = await buildSession(req.environment.id);
     const job = await findJob(session, req.params.id);
+    await recordStatus(toApiJob(job, req.environment.id), HISTORY_SOURCE);
     if (job.status !== "OUTPUT") {
       res.json([]);
     } else {
       const files = await GetJobs.getSpoolFiles(session, job.jobname, job.jobid);
       res.json(files.map(toApiFile));
     }
-    recordStatus(toApiJob(job, req.environment.id), HISTORY_SOURCE);
   })
 );
 
@@ -300,7 +300,7 @@ app.get(
   "/api/jobs/:id/files/:fileId",
   read,
   route(async (req, res) => {
-    const session = buildSession(req.environment.id);
+    const session = await buildSession(req.environment.id);
     const job = await findJob(session, req.params.id);
     if (job.status !== "OUTPUT") throw new HttpError(404, "Spool file not found");
 
@@ -317,7 +317,7 @@ app.get(
   "/api/datasets",
   write,
   route(async (req, res) => {
-    res.json(await listDatasets(buildSession(req.environment.id)));
+    res.json(await listDatasets(await buildSession(req.environment.id)));
   }, "Dataset listing")
 );
 
@@ -326,7 +326,7 @@ app.get(
   write,
   validateDatasetPath,
   route(async (req, res) => {
-    res.json(await listDatasetMembers(buildSession(req.environment.id), req.params.name));
+    res.json(await listDatasetMembers(await buildSession(req.environment.id), req.params.name));
   }, "Dataset")
 );
 
@@ -336,7 +336,7 @@ app.get(
   validateDatasetPath,
   route(async (req, res) => {
     const { name, member } = req.params;
-    const content = await readDatasetMember(buildSession(req.environment.id), name, member);
+    const content = await readDatasetMember(await buildSession(req.environment.id), name, member);
     res.json({ name, member, content });
   }, "Dataset member")
 );
@@ -345,7 +345,7 @@ app.delete(
   "/api/jobs/:id",
   write,
   route(async (req, res) => {
-    const session = buildSession(req.environment.id);
+    const session = await buildSession(req.environment.id);
     const job = await findJob(session, req.params.id);
     if (job.status === "OUTPUT") throw new HttpError(409, "Job has already finished");
 
@@ -365,15 +365,15 @@ app.use(
   createAiRouter(createLlm(), {
     read,
     write,
-    aiEnabled: (orgId) => environments.getOrganization(orgId).aiEnabled,
+    aiEnabled: async (orgId) => (await environments.getOrganization(orgId)).aiEnabled,
     // Only the spool files the AI uses are read (lib/explain.js). The JCL is the
     // one recorded when Spoolify submitted the job.
     async loadJob(req) {
       const environmentId = req.environment.id;
-      const session = buildSession(environmentId);
+      const session = await buildSession(environmentId);
       const found = await findJob(session, req.params.id).catch(asHttpError);
       const job = toApiJob(found, environmentId);
-      const jcl = getSubmittedJcl(job.id, HISTORY_SOURCE, environmentId);
+      const jcl = await getSubmittedJcl(job.id, HISTORY_SOURCE, scopeOf(req));
       if (job.status !== "OUTPUT") return { job, files: [], jcl };
 
       const spool = await GetJobs.getSpoolFiles(session, found.jobname, found.jobid).catch(asHttpError);
@@ -404,9 +404,9 @@ app.use((req, res) => {
 
 app.use(handleError);
 
-app.listen(PORT, () => {
-  scheduler.start();
-  chains.start();
+app.listen(PORT, async () => {
+  await scheduler.start();
+  await chains.start();
   jobWatcher.start();
   sendCallbacks();
   // Printed last: the line means startup is over, including chains.start() marking

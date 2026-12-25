@@ -12,7 +12,8 @@ import express from "express";
 import request from "supertest";
 import { afterAll, describe, expect, it } from "vitest";
 import { currentUser, login } from "../lib/auth.js";
-import { DEFAULT_ORG_ID, MIGRATIONS, db, insertOrganization, saveUser } from "../lib/db.js";
+import { DEFAULT_ORG_ID, db, insertOrganization, saveUser } from "../lib/db.js";
+import { MIGRATIONS } from "../lib/migrations.js";
 import {
   createNotificationTargetStore,
   recordDelivery,
@@ -46,13 +47,13 @@ const server = await new Promise((resolve) => {
 const base = `http://127.0.0.1:${server.address().port}`;
 
 async function loginAs(username, options) {
-  saveUser(username, bcrypt.hashSync(PASSWORD, 4), options);
+  await saveUser(username, bcrypt.hashSync(PASSWORD, 4), options);
   const agent = request.agent(base);
   await agent.post("/api/login").send({ username, password: PASSWORD }).expect(200);
   return agent;
 }
 
-insertOrganization({ id: "org_other", name: "Other" });
+await insertOrganization({ id: "org_other", name: "Other" });
 const admin = await loginAs("ADMIN1", { role: "admin" });
 const admin2 = await loginAs("ADMIN2", { role: "admin" });
 const operator = await loginAs("OPER1", { role: "operator" });
@@ -76,7 +77,7 @@ const myEmail = (overrides = {}) => ({
   ...overrides,
 });
 
-const countTargets = () => db.prepare("SELECT COUNT(*) AS n FROM notification_targets").get().n;
+const countTargets = async () => (await db.get("SELECT COUNT(*) AS n FROM notification_targets")).n;
 const ids = (res) => res.body.map((t) => t.id);
 
 describe("POST /api/notifications", () => {
@@ -104,7 +105,7 @@ describe("POST /api/notifications", () => {
 
   it("keeps the webhook URL encrypted in the database", async () => {
     const { body } = await admin.post("/api/notifications").send(orgWebhook()).expect(201);
-    const row = db.prepare("SELECT target, target_hint FROM notification_targets WHERE id = ?").get(body.id);
+    const row = await db.get("SELECT target, target_hint FROM notification_targets WHERE id = ?", [body.id]);
     expect(row.target).toMatch(/^v1:/);
     expect(row.target).not.toContain("SECRETPART123");
     expect(row.target_hint).toBe("https://hooks.slack.com/…");
@@ -123,18 +124,18 @@ describe("POST /api/notifications", () => {
   });
 
   it("needs the admin role for an org target, and saves nothing otherwise", async () => {
-    const before = countTargets();
+    const before = await countTargets();
     const res = await operator.post("/api/notifications").send(orgWebhook()).expect(403);
     expect(res.body.error).toMatch(/admin role/);
-    expect(countTargets()).toBe(before);
+    expect(await countTargets()).toBe(before);
   });
 
   it("blocks viewers and logged-out callers from saving anything (FR-19)", async () => {
-    const before = countTargets();
+    const before = await countTargets();
     await viewer.post("/api/notifications").send(myEmail()).expect(403);
     await viewer.post("/api/notifications").send(orgWebhook()).expect(403);
     await request(base).post("/api/notifications").send(myEmail()).expect(401);
-    expect(countTargets()).toBe(before);
+    expect(await countTargets()).toBe(before);
   });
 
   it("lets a platform admin save org targets in the organization they act in", async () => {
@@ -165,10 +166,10 @@ describe("POST /api/notifications", () => {
     ["an unknown event", { events: ["job.failed", "job.started"] }, /Unknown event type: job.started/],
     ["an extra field", { createdBy: "SOMEONE" }, "Unknown field: createdBy"],
   ])("rejects %s with 400", async (_, overrides, error) => {
-    const before = countTargets();
+    const before = await countTargets();
     const res = await admin.post("/api/notifications").send(orgWebhook(overrides)).expect(400);
     expect(res.body.error).toMatch(error);
-    expect(countTargets()).toBe(before);
+    expect(await countTargets()).toBe(before);
   });
 
   it("rejects a body that isn't a JSON object", async () => {
@@ -180,14 +181,14 @@ describe("POST /api/notifications", () => {
   it("fails clearly, saving nothing, when SPOOLIFY_SECRET_KEY is not set", async () => {
     const key = process.env.SPOOLIFY_SECRET_KEY;
     delete process.env.SPOOLIFY_SECRET_KEY;
-    const before = countTargets();
+    const before = await countTargets();
     try {
       const res = await admin.post("/api/notifications").send(orgWebhook()).expect(500);
       expect(res.body.error).toMatch(/^Notification targets can't be saved: set SPOOLIFY_SECRET_KEY/);
     } finally {
       process.env.SPOOLIFY_SECRET_KEY = key;
     }
-    expect(countTargets()).toBe(before);
+    expect(await countTargets()).toBe(before);
   });
 });
 
@@ -199,7 +200,7 @@ describe("GET /api/notifications", () => {
   };
 
   it("lists exactly what each user may see", async () => {
-    db.exec("DELETE FROM notification_targets");
+    await db.run("DELETE FROM notification_targets");
     await create(admin, "orgHook", orgWebhook());
     await create(admin, "adminOwn", myEmail({ target: "admin1@example.com" }));
     await create(operator, "operOwn", myEmail());
@@ -238,32 +239,32 @@ describe("GET /api/notifications", () => {
   });
 
   it("shows a failed delivery to the admins who can see the target (NFR-05)", async () => {
-    recordDelivery(made.orgHook, { status: "failed", attempts: 4, lastError: "HTTP 500" });
+    await recordDelivery(DEFAULT_ORG_ID, made.orgHook, { status: "failed", attempts: 4, lastError: "HTTP 500" });
     const [orgHook] = (await admin2.get("/api/notifications").expect(200)).body;
     expect(orgHook.lastDelivery).toEqual({ status: "failed", attempts: 4, error: "HTTP 500", at: expect.any(String) });
 
     // A later success replaces it and clears the error.
-    recordDelivery(made.orgHook, { status: "delivered", attempts: 1, lastError: "stale" });
+    await recordDelivery(DEFAULT_ORG_ID, made.orgHook, { status: "delivered", attempts: 1, lastError: "stale" });
     const [after] = (await admin2.get("/api/notifications").expect(200)).body;
     expect(after.lastDelivery).toMatchObject({ status: "delivered", attempts: 1, error: null });
   });
 });
 
 describe("targetsForEvent (for MF-06 delivery)", () => {
-  it("returns the organization's subscribed targets with the real address or URL", () => {
-    db.exec("DELETE FROM notification_targets");
+  it("returns the organization's subscribed targets with the real address or URL", async () => {
+    await db.run("DELETE FROM notification_targets");
     const store = createNotificationTargetStore();
-    const hook = store.createTarget({ ...orgWebhook(), orgId: DEFAULT_ORG_ID, createdBy: "ADMIN1" });
-    const mail = store.createTarget({ ...myEmail(), orgId: DEFAULT_ORG_ID, createdBy: "OPER1" });
-    store.createTarget({ ...orgWebhook(), orgId: "org_other", createdBy: "OTHERADM" });
+    const hook = await store.createTarget({ ...orgWebhook(), orgId: DEFAULT_ORG_ID, createdBy: "ADMIN1" });
+    const mail = await store.createTarget({ ...myEmail(), orgId: DEFAULT_ORG_ID, createdBy: "OPER1" });
+    await store.createTarget({ ...orgWebhook(), orgId: "org_other", createdBy: "OTHERADM" });
 
-    expect(targetsForEvent(DEFAULT_ORG_ID, "job.failed")).toEqual([
+    expect(await targetsForEvent(DEFAULT_ORG_ID, "job.failed")).toEqual([
       { id: hook.id, scope: "org", kind: "webhook", target: WEBHOOK, createdBy: "ADMIN1" },
     ]);
-    expect(targetsForEvent(DEFAULT_ORG_ID, "chain.completed")).toEqual([
+    expect(await targetsForEvent(DEFAULT_ORG_ID, "chain.completed")).toEqual([
       { id: mail.id, scope: "user", kind: "email", target: "oper1@example.com", createdBy: "OPER1" },
     ]);
-    expect(targetsForEvent(DEFAULT_ORG_ID, "schedule.failed")).toEqual([]);
+    expect(await targetsForEvent(DEFAULT_ORG_ID, "schedule.failed")).toEqual([]);
   });
 });
 

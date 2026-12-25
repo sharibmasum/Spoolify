@@ -12,7 +12,7 @@ services:
     init: true # passes on the stop signal, so stopping is quick
     restart: unless-stopped
     volumes:
-      - data:/data # the SQLite file
+      - data:/data # the SQLite file, unless DATABASE_URL is set
 
   web:
     image: ${SPOOLIFY_IMAGES:-ghcr.io/sharibmasum/spoolify}-web:${SPOOLIFY_TAG:-latest}

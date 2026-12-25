@@ -4,8 +4,10 @@ import Database from "better-sqlite3";
 import express from "express";
 import request from "supertest";
 import { afterAll, describe, expect, it } from "vitest";
-import { db, getSubmittedJcl, listUnfinishedJobs, MIGRATIONS, onJobFinished, recordStatus, recordSubmitted } from "../lib/db.js";
+import { db, getSubmittedJcl, listUnfinishedJobs, onJobFinished, recordStatus, recordSubmitted } from "../lib/db.js";
+import { MIGRATIONS } from "../lib/migrations.js";
 import { createHistoryRouter } from "../routes/history-routes.js";
+import { DEFAULT_SCOPE } from "./fixtures/scope.js";
 
 // Covers /api/history (docs/api.md §§8–10) with the default retention policy:
 // every query parameter and their combinations, get with jcl, delete, and every
@@ -38,16 +40,14 @@ async function startServer() {
 
 // Records a submitted job like the servers do, then pins its submit time.
 // Returns its historyId.
-function addJob(server, { name = "HELLO", owner = "SHARIB", status = "INPUT", returnCode = null, at } = {}) {
+async function addJob(server, { name = "HELLO", owner = "SHARIB", status = "INPUT", returnCode = null, at } = {}) {
   jobCounter += 1;
   const jobId = `JOB${String(jobCounter).padStart(5, "0")}`;
-  const job = { id: `${name}-${jobId}`, jobId, name, owner, status: "INPUT", returnCode: null };
-  recordSubmitted(job, `//${name} JOB (ACCT)\n//S1 EXEC PGM=IEFBR14`, server.source);
-  if (status !== "INPUT") recordStatus({ ...job, status, returnCode }, server.source);
-  const { id } = db
-    .prepare("SELECT id FROM job_history WHERE source = ? ORDER BY id DESC LIMIT 1")
-    .get(server.source);
-  if (at) db.prepare("UPDATE job_history SET submitted_at = ? WHERE id = ?").run(at, id);
+  const job = { id: `${name}-${jobId}`, jobId, name, owner, status: "INPUT", returnCode: null, environmentId: DEFAULT_SCOPE.environmentId };
+  await recordSubmitted(job, `//${name} JOB (ACCT)\n//S1 EXEC PGM=IEFBR14`, server.source, DEFAULT_SCOPE);
+  if (status !== "INPUT") await recordStatus({ ...job, status, returnCode }, server.source);
+  const { id } = await db.get("SELECT id FROM job_history WHERE source = ? ORDER BY id DESC LIMIT 1", [server.source]);
+  if (at) await db.run("UPDATE job_history SET submitted_at = ? WHERE id = ?", [at, id]);
   return id;
 }
 
@@ -61,7 +61,7 @@ describe("GET /api/history", () => {
 
   it("returns entries in the documented shape, without jcl", async () => {
     const server = await startServer();
-    const id = addJob(server, { name: "HELLOJOB", status: "OUTPUT", returnCode: "CC 0000" });
+    const id = await addJob(server, { name: "HELLOJOB", status: "OUTPUT", returnCode: "CC 0000" });
     const [entry] = await list(server);
     expect(entry).toEqual({
       historyId: id,
@@ -84,27 +84,27 @@ describe("GET /api/history", () => {
 
   it("lists newest first, by submit time then by row", async () => {
     const server = await startServer();
-    const older = addJob(server, { at: "2026-11-14T08:00:00.000Z" });
-    const newest = addJob(server, { at: "2026-11-14T10:00:00.000Z" });
-    const middleA = addJob(server, { at: "2026-11-14T09:00:00.000Z" });
-    const middleB = addJob(server, { at: "2026-11-14T09:00:00.000Z" });
+    const older = await addJob(server, { at: "2026-11-14T08:00:00.000Z" });
+    const newest = await addJob(server, { at: "2026-11-14T10:00:00.000Z" });
+    const middleA = await addJob(server, { at: "2026-11-14T09:00:00.000Z" });
+    const middleB = await addJob(server, { at: "2026-11-14T09:00:00.000Z" });
     expect(ids(await list(server))).toEqual([newest, middleB, middleA, older]);
   });
 
   it("only lists this server's rows", async () => {
     const mine = await startServer();
     const other = await startServer();
-    const id = addJob(mine);
-    addJob(other);
+    const id = await addJob(mine);
+    await addJob(other);
     expect(ids(await list(mine))).toEqual([id]);
   });
 
   describe("owner", () => {
     it("matches exactly, ignoring case", async () => {
       const server = await startServer();
-      const sharib = addJob(server, { owner: "SHARIB" });
-      addJob(server, { owner: "SHARIBX" });
-      addJob(server, { owner: "MELINA" });
+      const sharib = await addJob(server, { owner: "SHARIB" });
+      await addJob(server, { owner: "SHARIBX" });
+      await addJob(server, { owner: "MELINA" });
       expect(ids(await list(server, "?owner=sharib"))).toEqual([sharib]);
       expect(await list(server, "?owner=SHAR")).toEqual([]);
     });
@@ -113,9 +113,9 @@ describe("GET /api/history", () => {
   describe("name", () => {
     it("matches a substring, ignoring case", async () => {
       const server = await startServer();
-      const hello = addJob(server, { name: "HELLOJOB" });
-      const myHello = addJob(server, { name: "MYHELLO" });
-      addJob(server, { name: "PAYROLL" });
+      const hello = await addJob(server, { name: "HELLOJOB" });
+      const myHello = await addJob(server, { name: "MYHELLO" });
+      await addJob(server, { name: "PAYROLL" });
       expect(ids(await list(server, "?name=hello"))).toEqual([myHello, hello]);
       expect(ids(await list(server, "?name=HELLOJOB"))).toEqual([hello]);
     });
@@ -124,9 +124,9 @@ describe("GET /api/history", () => {
   describe("status", () => {
     it("matches exactly, ignoring case", async () => {
       const server = await startServer();
-      const input = addJob(server, { status: "INPUT" });
-      const active = addJob(server, { status: "ACTIVE" });
-      const output = addJob(server, { status: "OUTPUT", returnCode: "CC 0000" });
+      const input = await addJob(server, { status: "INPUT" });
+      const active = await addJob(server, { status: "ACTIVE" });
+      const output = await addJob(server, { status: "OUTPUT", returnCode: "CC 0000" });
       expect(ids(await list(server, "?status=input"))).toEqual([input]);
       expect(ids(await list(server, "?status=ACTIVE"))).toEqual([active]);
       expect(ids(await list(server, "?status=Output"))).toEqual([output]);
@@ -143,12 +143,12 @@ describe("GET /api/history", () => {
     async function dayServer() {
       const server = await startServer();
       const rows = {
-        before: addJob(server, { at: "2026-11-13T23:59:59.999Z" }),
-        start: addJob(server, { at: "2026-11-14T00:00:00.000Z" }),
-        morning: addJob(server, { at: "2026-11-14T09:30:00.000Z" }),
-        afternoon: addJob(server, { at: "2026-11-14T14:30:00.000Z" }),
-        end: addJob(server, { at: "2026-11-14T23:59:59.999Z" }),
-        after: addJob(server, { at: "2026-11-15T00:00:00.000Z" }),
+        before: await addJob(server, { at: "2026-11-13T23:59:59.999Z" }),
+        start: await addJob(server, { at: "2026-11-14T00:00:00.000Z" }),
+        morning: await addJob(server, { at: "2026-11-14T09:30:00.000Z" }),
+        afternoon: await addJob(server, { at: "2026-11-14T14:30:00.000Z" }),
+        end: await addJob(server, { at: "2026-11-14T23:59:59.999Z" }),
+        after: await addJob(server, { at: "2026-11-15T00:00:00.000Z" }),
       };
       return { server, rows };
     }
@@ -247,16 +247,16 @@ describe("GET /api/history", () => {
   describe("archived", () => {
     it("false lists the same rows as no archived parameter", async () => {
       const server = await startServer();
-      addJob(server);
-      addJob(server);
+      await addJob(server);
+      await addJob(server);
       expect(await list(server, "?archived=false")).toEqual(await list(server));
     });
 
     it("true lists only archived rows", async () => {
       const server = await startServer();
-      const current = addJob(server);
-      const archived = addJob(server);
-      db.prepare("UPDATE job_history SET archived_at = ? WHERE id = ?").run("2026-11-20T00:00:00.000Z", archived);
+      const current = await addJob(server);
+      const archived = await addJob(server);
+      await db.run("UPDATE job_history SET archived_at = ? WHERE id = ?", ["2026-11-20T00:00:00.000Z", archived]);
       expect(ids(await list(server))).toEqual([current]);
       const rows = await list(server, "?archived=true");
       expect(ids(rows)).toEqual([archived]);
@@ -271,7 +271,7 @@ describe("GET /api/history", () => {
 
   it("combines every filter with AND", async () => {
     const server = await startServer();
-    const match = addJob(server, {
+    const match = await addJob(server, {
       name: "HELLOJOB",
       owner: "SHARIB",
       status: "OUTPUT",
@@ -279,18 +279,18 @@ describe("GET /api/history", () => {
       at: "2026-11-14T12:00:00.000Z",
     });
     // Each differs from the match in exactly one filter.
-    addJob(server, { name: "PAYROLL", owner: "SHARIB", status: "OUTPUT", at: "2026-11-14T12:00:00.000Z" });
-    addJob(server, { name: "HELLOJOB", owner: "MELINA", status: "OUTPUT", at: "2026-11-14T12:00:00.000Z" });
-    addJob(server, { name: "HELLOJOB", owner: "SHARIB", status: "ACTIVE", at: "2026-11-14T12:00:00.000Z" });
-    addJob(server, { name: "HELLOJOB", owner: "SHARIB", status: "OUTPUT", at: "2026-11-12T12:00:00.000Z" });
-    addJob(server, { name: "HELLOJOB", owner: "SHARIB", status: "OUTPUT", at: "2026-11-16T12:00:00.000Z" });
-    const archived = addJob(server, {
+    await addJob(server, { name: "PAYROLL", owner: "SHARIB", status: "OUTPUT", at: "2026-11-14T12:00:00.000Z" });
+    await addJob(server, { name: "HELLOJOB", owner: "MELINA", status: "OUTPUT", at: "2026-11-14T12:00:00.000Z" });
+    await addJob(server, { name: "HELLOJOB", owner: "SHARIB", status: "ACTIVE", at: "2026-11-14T12:00:00.000Z" });
+    await addJob(server, { name: "HELLOJOB", owner: "SHARIB", status: "OUTPUT", at: "2026-11-12T12:00:00.000Z" });
+    await addJob(server, { name: "HELLOJOB", owner: "SHARIB", status: "OUTPUT", at: "2026-11-16T12:00:00.000Z" });
+    const archived = await addJob(server, {
       name: "HELLOJOB",
       owner: "SHARIB",
       status: "OUTPUT",
       at: "2026-11-14T13:00:00.000Z",
     });
-    db.prepare("UPDATE job_history SET archived_at = ? WHERE id = ?").run("2026-11-20T00:00:00.000Z", archived);
+    await db.run("UPDATE job_history SET archived_at = ? WHERE id = ?", ["2026-11-20T00:00:00.000Z", archived]);
 
     const query = "?owner=sharib&name=hello&status=output&from=2026-11-13&to=2026-11-15";
     expect(ids(await list(server, query))).toEqual([match]);
@@ -311,7 +311,7 @@ describe("GET /api/history", () => {
 describe("GET /api/history/:id", () => {
   it("returns the entry with the exact JCL that was submitted", async () => {
     const server = await startServer();
-    const id = addJob(server, { name: "HELLOJOB" });
+    const id = await addJob(server, { name: "HELLOJOB" });
     const res = await server.api.get(`/api/history/${id}`).expect(200);
     expect(res.body).toMatchObject({ historyId: id, name: "HELLOJOB", archivedAt: null });
     expect(res.body.jcl).toBe("//HELLOJOB JOB (ACCT)\n//S1 EXEC PGM=IEFBR14");
@@ -324,7 +324,7 @@ describe("GET /api/history/:id", () => {
 
   it("returns 404 for another server's entry", async () => {
     const other = await startServer();
-    const id = addJob(other);
+    const id = await addJob(other);
     await (await startServer()).api.get(`/api/history/${id}`).expect(404);
   });
 });
@@ -332,8 +332,8 @@ describe("GET /api/history/:id", () => {
 describe("DELETE /api/history/:id", () => {
   it("removes only that row", async () => {
     const server = await startServer();
-    const keep = addJob(server);
-    const remove = addJob(server);
+    const keep = await addJob(server);
+    const remove = await addJob(server);
     await server.api.delete(`/api/history/${remove}`).expect(204, "");
     await server.api.get(`/api/history/${remove}`).expect(404);
     expect(ids(await list(server))).toEqual([keep]);
@@ -341,7 +341,7 @@ describe("DELETE /api/history/:id", () => {
 
   it("returns 404 the second time", async () => {
     const server = await startServer();
-    const id = addJob(server);
+    const id = await addJob(server);
     await server.api.delete(`/api/history/${id}`).expect(204);
     const res = await server.api.delete(`/api/history/${id}`).expect(404);
     expect(res.body).toEqual({ error: "History entry not found" });
@@ -353,7 +353,7 @@ describe("DELETE /api/history/:id", () => {
 
   it("returns 404 for another server's entry and leaves it alone", async () => {
     const other = await startServer();
-    const id = addJob(other);
+    const id = await addJob(other);
     await (await startServer()).api.delete(`/api/history/${id}`).expect(404);
     await other.api.get(`/api/history/${id}`).expect(200);
   });
@@ -406,48 +406,45 @@ function freePort() {
 // SPOOL-70: the mock restarts its job numbers and JES wraps its own, so two history
 // rows can have the same id. The server's job with that id is the newer one.
 describe("reused job IDs", () => {
-  const job = { id: "ABC-JOB00016", jobId: "JOB00016", name: "ABC", owner: "SHARIB", status: "INPUT", returnCode: null };
-  const submit = (server, jcl, tags) => recordSubmitted(job, jcl, server.source, tags);
+  const job = { id: "ABC-JOB00016", jobId: "JOB00016", name: "ABC", owner: "SHARIB", status: "INPUT", returnCode: null, environmentId: DEFAULT_SCOPE.environmentId };
+  const submit = (server, jcl, scope = DEFAULT_SCOPE) => recordSubmitted(job, jcl, server.source, scope);
   const finish = (server, returnCode) => recordStatus({ ...job, status: "OUTPUT", returnCode }, server.source);
   const summary = (rows) => rows.map(({ status, returnCode, idReused }) => [status, returnCode, idReused]);
 
   it("marks the older row, and keeps it marked if the newer one is deleted", async () => {
     const server = await startServer();
-    submit(server, "//ABC JOB 1");
-    finish(server, "CC 0008");
+    await submit(server, "//ABC JOB 1");
+    await finish(server, "CC 0008");
     expect(summary(await list(server))).toEqual([["OUTPUT", "CC 0008", false]]);
-    submit(server, "//ABC JOB 2");
-    finish(server, "CC 0000");
+    await submit(server, "//ABC JOB 2");
+    await finish(server, "CC 0000");
     const [newer, older] = await list(server);
     expect(summary([newer, older])).toEqual([["OUTPUT", "CC 0000", false], ["OUTPUT", "CC 0008", true]]);
-    expect(getSubmittedJcl(job.id, server.source, "env_default")).toBe("//ABC JOB 2");
+    expect(await getSubmittedJcl(job.id, server.source, DEFAULT_SCOPE)).toBe("//ABC JOB 2");
 
     await server.api.delete(`/api/history/${newer.historyId}`).expect(204);
     expect((await server.api.get(`/api/history/${older.historyId}`).expect(200)).body.idReused).toBe(true);
-    expect(getSubmittedJcl(job.id, server.source, "env_default")).toBeNull();
+    expect(await getSubmittedJcl(job.id, server.source, DEFAULT_SCOPE)).toBeNull();
   });
 
   it("never gives an unfinished older row the newer job's result", async () => {
     const server = await startServer();
     const finished = [];
     const stop = onJobFinished((entry) => finished.push(entry));
-    submit(server, "//ABC JOB 1"); // the server stopped before seeing this one finish
-    submit(server, "//ABC JOB 2");
-    for (let i = 0; i < 3; i += 1) finish(server, "CC 0012"); // every later look repeats the status
+    await submit(server, "//ABC JOB 1"); // the server stopped before seeing this one finish
+    await submit(server, "//ABC JOB 2");
+    for (let i = 0; i < 3; i += 1) await finish(server, "CC 0012"); // every later look repeats the status
     stop();
     expect(summary(await list(server))).toEqual([["OUTPUT", "CC 0012", false], ["INPUT", null, true]]);
     expect(finished).toHaveLength(1);
-    expect(listUnfinishedJobs(server.source, "2000-01-01")).toEqual([]);
+    expect(await listUnfinishedJobs(server.source, "2000-01-01")).toEqual([]);
   });
 
   it("leaves the same ID in another environment or on the other server alone", async () => {
-    db.prepare(
-      "INSERT OR IGNORE INTO environments (id, org_id, name, zosmf_base_url, credentials, status, created_at) SELECT 'env_reuse', id, 'reuse', 'https://reuse.test', 'x', 'active', 't' FROM organizations LIMIT 1"
-    ).run();
     const [server, other] = [await startServer(), await startServer()];
-    submit(server, "//ABC JOB 1");
-    submit(server, "//ABC JOB 2", { environmentId: "env_reuse" });
-    submit(other, "//ABC JOB 3");
+    await submit(server, "//ABC JOB 1");
+    await submit(server, "//ABC JOB 2", { ...DEFAULT_SCOPE, environmentId: "env_reuse" });
+    await submit(other, "//ABC JOB 3");
     expect(summary(await list(server))).toEqual([["INPUT", null, false]]);
   });
 

@@ -31,8 +31,8 @@ export const encryptCallbackUrl = (environmentId, url) => encryptCredentials(bou
 // lose one. The mock keeps its own in memory, with the same methods.
 export function createCallbackStore(source) {
   return {
-    due: () =>
-      listDueCallbacks(source).map(({ id, job, callback }) => ({
+    due: async () =>
+      (await listDueCallbacks(source)).map(({ id, job, callback }) => ({
         id,
         job,
         url: () => decryptCredentials(boundTo(job.environmentId), callback).url,
@@ -49,24 +49,31 @@ export function createCallbackStore(source) {
 // retries. A callback is forgotten once it is delivered or out of retries, so it is
 // sent once per job; only a restart in the middle of sending can repeat one.
 export function createCallbackSender(store, sendOptions = {}) {
-  const sending = new Set();
+  // Never emptied: a look at what is due can still list a callback that was finished
+  // while the look was under way, and it must not go out twice.
+  const started = new Set();
 
   async function send({ id, job, url }) {
-    sending.add(id);
     try {
       await postWithRetries(url(), job, { label: `Callback for ${job.id}`, ...sendOptions });
     } catch (err) {
       console.error(`Callback for ${job.id}: not sent (${err.message})`);
-    } finally {
-      store.done(id);
-      sending.delete(id);
+    }
+    try {
+      await store.done(id);
+    } catch (err) {
+      console.error(`Callback for ${job.id}: could not mark it as done (${err.message})`);
     }
   }
 
   return function sendDue() {
-    setImmediate(() => {
+    setImmediate(async () => {
       try {
-        for (const callback of store.due()) if (!sending.has(callback.id)) send(callback);
+        for (const callback of await store.due()) {
+          if (started.has(callback.id)) continue;
+          started.add(callback.id);
+          send(callback);
+        }
       } catch (err) {
         console.error(`Callbacks not sent: ${err.message}`);
       }

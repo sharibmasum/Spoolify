@@ -1,5 +1,6 @@
 import express from "express";
 import { ROLES, hasRole, normalizeUsername } from "../lib/auth.js";
+import { asyncHandler } from "../lib/error-handler.js";
 
 // PATCH /api/users/:username (SPOOL-39, PRD §9.3, §10): an organization admin
 // changes a user's role. Mounted by both servers, each with its own
@@ -13,8 +14,8 @@ import { ROLES, hasRole, normalizeUsername } from "../lib/auth.js";
 export function createUserRouter({ setRole, currentUser }) {
   const router = express.Router();
 
-  router.patch("/api/users/:username", (req, res) => {
-    const user = currentUser(req);
+  router.patch("/api/users/:username", asyncHandler(async (req, res) => {
+    const user = await currentUser(req);
     if (!user) return res.status(401).json({ error: "Not logged in" });
     if (!user.platformAdmin && !hasRole(user.role, "admin")) {
       return res.status(403).json({ error: "This needs the admin role in your organization" });
@@ -29,13 +30,13 @@ export function createUserRouter({ setRole, currentUser }) {
     }
 
     const username = normalizeUsername(req.params.username);
-    const result = username ? setRole(user.orgId, username, body.role) : "not_member";
+    const result = username ? await setRole(user.orgId, username, body.role) : "not_member";
     if (result === "not_member") return res.status(404).json({ error: "User not found in this organization" });
     if (result === "last_admin") {
       return res.status(409).json({ error: "An organization must keep at least one admin" });
     }
     res.json({ username, orgId: user.orgId, role: body.role });
-  });
+  }));
 
   return router;
 }

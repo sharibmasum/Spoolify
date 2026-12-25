@@ -59,9 +59,9 @@ function encryptTarget(id, target) {
 export function createNotificationTargetStore() {
   return {
     // fields: orgId, scope, kind, target, events, createdBy (all already checked).
-    createTarget({ orgId, scope, kind, target, events, createdBy }) {
+    async createTarget({ orgId, scope, kind, target, events, createdBy }) {
       const id = newTargetId();
-      const row = insertNotificationTarget({
+      const row = await insertNotificationTarget({
         id,
         orgId,
         scope,
@@ -74,16 +74,16 @@ export function createNotificationTargetStore() {
       return toApiTarget(row);
     },
 
-    listTargets(orgId, username, includeOrg) {
-      return listNotificationTargets(orgId, username, includeOrg).map(toApiTarget);
+    async listTargets(orgId, username, includeOrg) {
+      return (await listNotificationTargets(orgId, username, includeOrg)).map(toApiTarget);
     },
   };
 }
 
 // For delivery (notification-events.js): every target in the organization subscribed to eventType,
 // with the real, decrypted address or URL. Never send this to a client.
-export function targetsForEvent(orgId, eventType) {
-  return listNotificationTargetsForEvent(orgId, eventType).map((row) => ({
+export async function targetsForEvent(orgId, eventType) {
+  return (await listNotificationTargetsForEvent(orgId, eventType)).map((row) => ({
     id: row.id,
     scope: row.scope,
     kind: row.kind,
@@ -94,7 +94,7 @@ export function targetsForEvent(orgId, eventType) {
 
 // Saves what sendWebhook/sendEmail resolved to, so the result shows up on
 // GET /api/notifications as lastDelivery. Its lastError already has secrets removed.
-export function recordDelivery(targetId, result) {
-  const row = recordNotificationDelivery(targetId, result);
+export async function recordDelivery(orgId, targetId, result) {
+  const row = await recordNotificationDelivery(orgId, targetId, result);
   return row ? toApiTarget(row) : null;
 }

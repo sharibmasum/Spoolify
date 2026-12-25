@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { insertApiKey, listApiKeys, revokeApiKey, useApiKey } from "./db.js";
+import { asyncHandler } from "./error-handler.js";
 
 // Service-account API keys (SPOOL-52, FR-25): how a CI/CD pipeline calls the API
 // without a password or a session. The routes are in routes/key-routes.js;
@@ -38,11 +39,11 @@ export function createApiKeyStore() {
   return {
     // fields: orgId, name, role, createdBy (already checked). The result is the only
     // time the key itself is returned.
-    createKey(fields) {
+    async createKey(fields) {
       const { key, ...stored } = newApiKey();
-      return { ...toApiKey(insertApiKey({ ...stored, ...fields })), key };
+      return { ...toApiKey(await insertApiKey({ ...stored, ...fields })), key };
     },
-    listKeys: (orgId) => listApiKeys(orgId).map(toApiKey),
+    listKeys: async (orgId) => (await listApiKeys(orgId)).map(toApiKey),
     revokeKey: revokeApiKey,
     // The key's row, or null if it doesn't exist or was revoked.
     useKey: useApiKey,
@@ -58,10 +59,10 @@ export function createApiKeyStore() {
 //
 // Jobs, schedules and chains a key creates are owned by the user who created the key.
 export function apiKeyAuth(store) {
-  return (req, res, next) => {
+  return asyncHandler(async (req, res, next) => {
     const [scheme, key] = (req.headers.authorization ?? "").trim().split(/\s+/);
     if (scheme.toLowerCase() !== "bearer") return next();
-    const row = key ? store.useKey(hashKey(key)) : null;
+    const row = key ? await store.useKey(hashKey(key)) : null;
     if (!row) return res.status(401).json({ error: "Invalid or revoked API key" });
     req.apiKeyUser = {
       username: row.created_by,
@@ -71,5 +72,5 @@ export function apiKeyAuth(store) {
       roles: { [row.org_id]: row.role },
     };
     next();
-  };
+  });
 }

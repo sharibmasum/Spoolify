@@ -1,5 +1,6 @@
 import express from "express";
 import { ROLES, hasRole } from "../lib/auth.js";
+import { asyncHandler } from "../lib/error-handler.js";
 
 // POST, GET and DELETE /api/keys (SPOOL-52, FR-25, PRD §10): an organization's admins
 // manage its API keys. Mounted by both servers, each with its own store (api-keys.js,
@@ -16,8 +17,8 @@ export function createKeyRouter(store, { currentUser }) {
   const router = express.Router();
 
   // Sets req.admin, or answers 401 or 403.
-  function requireAdmin(req, res, next) {
-    const user = currentUser(req);
+  const requireAdmin = asyncHandler(async (req, res, next) => {
+    const user = await currentUser(req);
     if (!user) return res.status(401).json({ error: "Not logged in" });
     if (req.apiKeyUser) return res.status(403).json({ error: "An API key can't manage API keys. Log in as an admin." });
     if (!user.platformAdmin && !hasRole(user.role, "admin")) {
@@ -25,9 +26,9 @@ export function createKeyRouter(store, { currentUser }) {
     }
     req.admin = user;
     next();
-  }
+  });
 
-  router.post("/api/keys", requireAdmin, (req, res) => {
+  router.post("/api/keys", requireAdmin, asyncHandler(async (req, res) => {
     if (!req.is("application/json")) return res.status(415).json({ error: "Content-Type must be application/json" });
     const body = req.body;
     const badRequest = (error) => res.status(400).json({ error });
@@ -43,17 +44,17 @@ export function createKeyRouter(store, { currentUser }) {
     const { orgId, username } = req.admin;
     // The one response with the full key, so nothing on the way may keep a copy.
     res.set("Cache-Control", "no-store");
-    res.status(201).json(store.createKey({ orgId, name, role: body.role, createdBy: username }));
-  });
+    res.status(201).json(await store.createKey({ orgId, name, role: body.role, createdBy: username }));
+  }));
 
-  router.get("/api/keys", requireAdmin, (req, res) => {
-    res.json(store.listKeys(req.admin.orgId));
-  });
+  router.get("/api/keys", requireAdmin, asyncHandler(async (req, res) => {
+    res.json(await store.listKeys(req.admin.orgId));
+  }));
 
-  router.delete("/api/keys/:id", requireAdmin, (req, res) => {
-    if (!store.revokeKey(req.params.id, req.admin.orgId)) return res.status(404).json({ error: "API key not found" });
+  router.delete("/api/keys/:id", requireAdmin, asyncHandler(async (req, res) => {
+    if (!(await store.revokeKey(req.params.id, req.admin.orgId))) return res.status(404).json({ error: "API key not found" });
     res.status(204).end();
-  });
+  }));
 
   return router;
 }

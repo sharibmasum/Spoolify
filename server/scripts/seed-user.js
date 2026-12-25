@@ -1,3 +1,4 @@
+import "dotenv/config"; // for DATABASE_URL
 import bcrypt from "bcryptjs";
 import { createInterface } from "node:readline";
 import { ROLES, normalizeUsername } from "../lib/auth.js";
@@ -61,7 +62,7 @@ if (!username) {
   console.error(USAGE);
   process.exit(1);
 }
-if (options.orgId !== null && !getOrganization(options.orgId)) {
+if (options.orgId !== null && !(await getOrganization(options.orgId))) {
   console.error(`No organization with id ${options.orgId}.`);
   process.exit(1);
 }
@@ -72,5 +73,5 @@ if (password.length < MIN_PASSWORD_LENGTH) {
   process.exit(1);
 }
 
-const created = saveUser(username, bcrypt.hashSync(password, 10), options);
+const created = await saveUser(username, bcrypt.hashSync(password, 10), options);
 console.log(created ? `Created user ${username}.` : `Updated the password for ${username}.`);

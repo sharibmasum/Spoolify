@@ -34,7 +34,7 @@ Never take over in an unattended run.
 - `server/` Express API.
   - `index.js` — real server entry point (talks to z/OSMF via the Zowe Node SDK). `mock-server.js` — mock entry point (in-memory, no mainframe needed). Both are thin: they wire up `routes/` and `lib/` behind the same contract ([docs/api.md](docs/api.md)).
   - `routes/` — `chain-routes.js`, `history-routes.js`, `schedule-routes.js`: Express routers only.
-  - `lib/` — `auth.js` (login/session), `db.js` (SQLite via `better-sqlite3`), `mainframe.js` (Zowe client/session), `scheduler.js`, `jobChains.js`, `job-stream.js` (SSE): the actual logic the routes call into.
+  - `lib/` — `auth.js` (login/session), `db.js` (every query), `database.js` (runs them on SQLite, or Postgres when `DATABASE_URL` is set), `mainframe.js` (Zowe client/session), `scheduler.js`, `jobChains.js`, `job-stream.js` (SSE): the actual logic the routes call into.
   - `scripts/` — `seed-user.js`, `test-mainframe-connection.js`: one-off CLI scripts, run via `npm run seed-user` / `npm run test:mainframe`, never imported by the app.
   - `jcl/` — sample JCL fixtures (e.g. `hello.jcl`) referenced from docs/templates.
 - `web/` React 18 + Vite dashboard.

@@ -9,8 +9,9 @@ Two images, both built from the repo root:
 
 - **No settings are in the images.** `.dockerignore` leaves out every `.env` file and
   database, and the server reads its settings from the environment.
-- **Data** is one SQLite file on the `data` volume, at `/data/spoolify.db`. Run only
-  one server container per volume.
+- **Data** is one SQLite file on the `data` volume, at `/data/spoolify.db`, or a Postgres
+  database if `server/.env` sets `DATABASE_URL` ([database.md](database.md)). Run only
+  one server container per database.
 - The server runs as the image's `node` user, not as root.
 
 ## Run it locally
@@ -76,7 +77,7 @@ The target is one Linux machine with Docker and its compose plugin.
    with buffering off for `/api/stream`.
 
 **To go back**, deploy the earlier SHA. Database migrations are not undone, so back up
-the volume before a deploy that adds one:
+the volume before a deploy that adds one (on Postgres, use `pg_dump` instead):
 
 ```bash
 docker compose stop server

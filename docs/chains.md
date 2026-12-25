@@ -33,7 +33,7 @@ job separately with `DELETE /api/jobs/:id` if it needs to stop too.
 
 ## Storage and restart behavior
 
-Chains are stored in SQLite alongside job history. Each server reads only
+Chains are stored in the database ([database.md](database.md)) alongside job history. Each server reads only
 its own chains. Steps use the same submission path as `POST /api/jobs`.
 Each submitted job is recorded in history with the chain ID and the
 step's zero-based position.

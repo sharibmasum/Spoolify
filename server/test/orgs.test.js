@@ -14,13 +14,13 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { currentUser, login } from "../lib/auth.js";
 import {
   DEFAULT_ORG_ID,
-  MIGRATIONS,
   db,
   insertChain,
   insertSchedule,
   recordSubmitted,
   saveUser,
 } from "../lib/db.js";
+import { MIGRATIONS } from "../lib/migrations.js";
 import {
   MAX_FAILED_CHECKS,
   createEnvironmentStore,
@@ -31,6 +31,7 @@ import {
   startHealthChecks,
 } from "../lib/environments.js";
 import { createOrgRouter } from "../routes/org-routes.js";
+import { DEFAULT_SCOPE } from "./fixtures/scope.js";
 
 // SPOOL-38 (CC-04, FR-17/18): organizations and environments, the migration of
 // an existing install into the default organization, credentials at rest, and
@@ -94,7 +95,7 @@ const server = await listen(app);
 const base = `http://127.0.0.1:${server.address().port}`;
 
 async function loginAs(username, options) {
-  saveUser(username, bcrypt.hashSync(PASSWORD, 4), options);
+  await saveUser(username, bcrypt.hashSync(PASSWORD, 4), options);
   const agent = request.agent(base);
   await agent.post("/api/login").send({ username, password: PASSWORD }).expect(200);
   return agent;
@@ -202,7 +203,7 @@ describe("POST /api/orgs/:id/environments", () => {
       .post(`/api/orgs/${DEFAULT_ORG_ID}/environments`)
       .send(validEnv({ name: "enc" }))
       .expect(201);
-    const { credentials } = db.prepare("SELECT credentials FROM environments WHERE id = ?").get(env.id);
+    const { credentials } = await db.get("SELECT credentials FROM environments WHERE id = ?", [env.id]);
     expect(credentials).not.toContain(ENV_PASSWORD);
     expect(credentials).not.toContain("Z12345");
     expect(decryptCredentials(env.id, credentials)).toEqual({ username: "Z12345", password: ENV_PASSWORD });
@@ -276,34 +277,32 @@ describe("GET /api/orgs/:id/environments", () => {
 describe("orgId on rows", () => {
   // SPOOL-40: a row belongs to the environment it was created in and that
   // environment's organization, whatever the owner's active organization is.
-  it("comes from the environment the row was created in, or the default one", async () => {
+  it("comes from the environment the row was created in, and is never guessed", async () => {
     const { body: org } = await admin.post("/api/orgs").send({ name: "Row Org" }).expect(201);
-    saveUser("ROWUSER", bcrypt.hashSync(PASSWORD, 4));
+    await saveUser("ROWUSER", bcrypt.hashSync(PASSWORD, 4));
     const jcl = "//ROWJOB JOB (ACCT)\n//S1 EXEC PGM=IEFBR14";
     const job = { id: "ROWJOB-JOB00001", jobId: "JOB00001", name: "ROWJOB", status: "INPUT", returnCode: null };
     const scope = { environmentId: "env_rowenv", orgId: org.id };
 
-    recordSubmitted({ ...job, owner: "ROWUSER" }, jcl, "orgs-test", scope);
-    recordSubmitted({ ...job, owner: "NOUSER" }, jcl, "orgs-test");
-    const history = db
-      .prepare("SELECT owner, org_id, environment_id FROM job_history WHERE source = 'orgs-test' ORDER BY id")
-      .all();
+    await recordSubmitted({ ...job, owner: "ROWUSER" }, jcl, "orgs-test", scope);
+    await recordSubmitted({ ...job, owner: "NOUSER" }, jcl, "orgs-test", DEFAULT_SCOPE);
+    const history = await db.all("SELECT owner, org_id, environment_id FROM job_history WHERE source = 'orgs-test' ORDER BY id");
     expect(history).toEqual([
       { owner: "ROWUSER", org_id: org.id, environment_id: "env_rowenv" },
       { owner: "NOUSER", org_id: DEFAULT_ORG_ID, environment_id: "env_default" },
     ]);
 
-    const schedule = insertSchedule({ owner: "ROWUSER", name: "S", jcl, cron: "0 0 * * *", ...scope }, "orgs-test");
+    const schedule = await insertSchedule({ owner: "ROWUSER", name: "S", jcl, cron: "0 0 * * *", ...scope }, "orgs-test");
     expect([schedule.org_id, schedule.environment_id]).toEqual([org.id, "env_rowenv"]);
-    insertChain({ id: "chain-orgs-test", owner: "ROWUSER", steps: [{ name: "A", jcl }], ...scope }, "orgs-test");
-    expect(db.prepare("SELECT org_id, environment_id FROM chains WHERE id = 'chain-orgs-test'").get()).toEqual({
+    await insertChain({ id: "chain-orgs-test", owner: "ROWUSER", steps: [{ name: "A", jcl }], ...scope }, "orgs-test");
+    expect(await db.get("SELECT org_id, environment_id FROM chains WHERE id = 'chain-orgs-test'")).toEqual({
       org_id: org.id,
       environment_id: "env_rowenv",
     });
   });
 
-  it("can only be set to an organization that exists", () => {
-    expect(() => saveUser("BADORG", "hash", { orgId: "org_missing" })).toThrow(/No organization/);
+  it("can only be set to an organization that exists", async () => {
+    await expect(async () => await saveUser("BADORG", "hash", { orgId: "org_missing" })).rejects.toThrow(/No organization/);
   });
 });
 
@@ -336,15 +335,15 @@ describe("migrating an existing install (NFR-01)", () => {
     );
     old.close();
 
-    const previous = process.env.SPOOLIFY_DB;
+    const { SPOOLIFY_DB, DATABASE_URL } = process.env;
     process.env.SPOOLIFY_DB = path;
+    delete process.env.DATABASE_URL;
     vi.resetModules();
     try {
       const migrated = await import("../lib/db.js");
-      expect(migrated.db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
-      expect(migrated.getOrganization(DEFAULT_ORG_ID)).toMatchObject({ id: DEFAULT_ORG_ID, name: "Default", ai_enabled: 0 });
+      expect(await migrated.getOrganization(DEFAULT_ORG_ID)).toMatchObject({ id: DEFAULT_ORG_ID, name: "Default", ai_enabled: 0 });
       for (const [table, rows] of Object.entries(before)) {
-        const after = migrated.db.prepare(`SELECT * FROM ${table}`).all();
+        const after = await migrated.db.all(`SELECT * FROM ${table}`);
         // Migration 8 (SPOOL-40) puts them in env_default, the environment the
         // real server then creates from server/.env.
         const withOrg =
@@ -360,16 +359,20 @@ describe("migrating an existing install (NFR-01)", () => {
         const expected = withOrg.map((row) => ({ ...row, ...added }));
         expect(after, table).toEqual(expected);
       }
-      migrated.db.close();
+      await migrated.db.close();
+      const file = new Database(path);
+      expect(file.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
+      file.close();
     } finally {
-      process.env.SPOOLIFY_DB = previous;
+      process.env.SPOOLIFY_DB = SPOOLIFY_DB;
+      if (DATABASE_URL) process.env.DATABASE_URL = DATABASE_URL;
       vi.resetModules();
     }
   });
 
   it("turns server/.env's mainframe into the default organization's environment, once", async () => {
     const saved = { ...process.env };
-    db.prepare("DELETE FROM environments WHERE org_id = ?").run(DEFAULT_ORG_ID);
+    await db.run("DELETE FROM environments WHERE org_id = ?", [DEFAULT_ORG_ID]);
     Object.assign(process.env, {
       MAINFRAME_HOST: "zosmf.example.com",
       MAINFRAME_PORT: "10443",
@@ -420,7 +423,7 @@ describe("background health checks", () => {
   // auth_failed so the checker leaves them alone, and backdates the new ones
   // so the startup check includes them.
   async function addEnvironments(entries) {
-    db.prepare("UPDATE environments SET status = 'auth_failed'").run();
+    await db.run("UPDATE environments SET status = 'auth_failed'");
     const { body: org } = await admin.post("/api/orgs").send({ name: "Health Org" }).expect(201);
     const ids = [];
     for (const [i, [status, zosmfBaseUrl]] of entries.entries()) {
@@ -428,12 +431,12 @@ describe("background health checks", () => {
       const env = validEnv({ name: `e${i}`, zosmfBaseUrl });
       ids.push((await admin.post(`/api/orgs/${org.id}/environments`).send(env).expect(201)).body.id);
     }
-    db.prepare("UPDATE environments SET last_checked_at = '2000-01-01T00:00:00.000Z' WHERE org_id = ?").run(org.id);
+    await db.run("UPDATE environments SET last_checked_at = '2000-01-01T00:00:00.000Z' WHERE org_id = ?", [org.id]);
     probe.mockClear();
     return ids;
   }
 
-  const row = (id) => db.prepare("SELECT status, failed_checks FROM environments WHERE id = ?").get(id);
+  const row = async (id) => await db.get("SELECT status, failed_checks FROM environments WHERE id = ?", [id]);
 
   it("keeps checking healthy environments, retries unreachable ones a few times, and never retries auth_failed", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -451,12 +454,12 @@ describe("background health checks", () => {
       },
     });
 
-    const stop = startHealthChecks(checker, { intervalMs: 10 });
-    await vi.waitFor(() => expect(row(down).failed_checks).toBe(MAX_FAILED_CHECKS), { timeout: 2000 });
+    const stop = await startHealthChecks(checker, { intervalMs: 10 });
+    await vi.waitFor(async () => expect((await row(down)).failed_checks).toBe(MAX_FAILED_CHECKS), { timeout: 2000 });
     await new Promise((resolve) => setTimeout(resolve, 100));
     stop();
 
-    expect(row(down)).toEqual({ status: "unreachable", failed_checks: MAX_FAILED_CHECKS });
+    expect(await row(down)).toEqual({ status: "unreachable", failed_checks: MAX_FAILED_CHECKS });
     // Its first failure was the check when it was registered.
     expect(checks["https://down.example.com"]).toBe(MAX_FAILED_CHECKS - 1);
     // Checked once at startup, in case its credentials were fixed, then left alone.
@@ -467,19 +470,19 @@ describe("background health checks", () => {
 
   it("turns checks off without SPOOLIFY_SECRET_KEY, even when every environment was checked recently", async () => {
     const [id] = await addEnvironments([["healthy", "https://recent.example.com"]]);
-    db.prepare("UPDATE environments SET last_checked_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+    await db.run("UPDATE environments SET last_checked_at = ? WHERE id = ?", [new Date().toISOString(), id]);
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
     const key = process.env.SPOOLIFY_SECRET_KEY;
     delete process.env.SPOOLIFY_SECRET_KEY;
     try {
-      const stop = startHealthChecks(store, { intervalMs: 10 });
+      const stop = await startHealthChecks(store, { intervalMs: 10 });
       await new Promise((resolve) => setTimeout(resolve, 100));
       stop();
     } finally {
       process.env.SPOOLIFY_SECRET_KEY = key;
     }
-    expect(row(id).status).toBe("healthy");
+    expect((await row(id)).status).toBe("healthy");
     expect(probe).not.toHaveBeenCalled();
     expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(/health checks are off/));
   });
@@ -487,17 +490,17 @@ describe("background health checks", () => {
   it("resets the failure count when an environment recovers", async () => {
     const [id] = await addEnvironments([["unreachable", "https://flaky.example.com"]]);
     probeResult = "healthy";
-    await store.checkEnvironment(db.prepare("SELECT * FROM environments WHERE id = ?").get(id));
-    expect(row(id)).toEqual({ status: "healthy", failed_checks: 0 });
+    await store.checkEnvironment(await db.get("SELECT * FROM environments WHERE id = ?", [id]));
+    expect(await row(id)).toEqual({ status: "healthy", failed_checks: 0 });
   });
 
   it("marks an environment whose credentials can't be decrypted as auth_failed", async () => {
     const [id] = await addEnvironments([["healthy", "https://moved.example.com"]]);
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const envRow = { ...db.prepare("SELECT * FROM environments WHERE id = ?").get(id) };
+    const envRow = { ...await db.get("SELECT * FROM environments WHERE id = ?", [id]) };
     envRow.credentials = encryptCredentials("env_someone_else", { username: "X", password: "y" });
     await store.checkEnvironment(envRow);
-    expect(row(id).status).toBe("auth_failed");
+    expect((await row(id)).status).toBe("auth_failed");
     expect(probe).not.toHaveBeenCalled();
   });
 });

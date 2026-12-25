@@ -76,8 +76,8 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${port}`;
   Object.assign(process.env, { PORT: String(port), SPOOLIFY_SECRET_KEY: "ab".repeat(32) });
   for (const key of Object.keys(process.env)) if (key.startsWith("MAINFRAME_")) delete process.env[key];
-  seedTwoOrgs();
-  saveUser("ROOT", bcrypt.hashSync(PASSWORD, 4), { platformAdmin: true, role: "viewer" });
+  await seedTwoOrgs();
+  await saveUser("ROOT", bcrypt.hashSync(PASSWORD, 4), { platformAdmin: true, role: "viewer" });
   await import("../index.js");
 
   const mockPort = await freePort();
@@ -239,7 +239,7 @@ describe("on the real server", () => {
   it("the key itself is never saved or logged", async () => {
     const { key } = await create("operator");
     await withKey(key)("POST", "/api/jobs", { jcl: "no job card" });
-    expect(JSON.stringify(db.prepare("SELECT * FROM api_keys").all())).not.toContain(key);
+    expect(JSON.stringify(await db.all("SELECT * FROM api_keys"))).not.toContain(key);
     expect(logged.join("\n")).not.toContain("spk_");
   });
 });

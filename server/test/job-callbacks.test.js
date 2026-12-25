@@ -104,14 +104,14 @@ beforeAll(async () => {
   const port = await freePort();
   for (const key of Object.keys(process.env)) if (key.startsWith("MAINFRAME_")) delete process.env[key];
   Object.assign(process.env, { PORT: String(port), SPOOLIFY_SECRET_KEY: "cd".repeat(32), JOB_WATCH_MS: "500" });
-  seedTwoOrgs();
+  await seedTwoOrgs();
 
   // Left by a server that stopped after this job ended and before it told anyone.
   const scope = { environmentId: ORG_A.environmentId, orgId: ORG_A.id };
   const job = { id: "LEFT-JOB09999", jobId: "JOB09999", name: "LEFT", owner: ORG_A.operator, status: "INPUT", ...scope };
   const callback = encryptCallbackUrl(ORG_A.environmentId, `${HOOK}/restart`);
-  recordSubmitted(job, JCL, "mainframe", { ...scope, callback });
-  recordStatus({ ...job, status: "OUTPUT", returnCode: "CC 0004" }, "mainframe");
+  await recordSubmitted(job, JCL, "mainframe", { ...scope, callback });
+  await recordStatus({ ...job, status: "OUTPUT", returnCode: "CC 0004" }, "mainframe");
   await import("../index.js");
   // Checked before any other job ends, since that would send it too.
   sentAtStartup = await waitFor(() => receivedOn("/restart").length > 0, "it", 3000).then(() => true, () => false);
@@ -201,13 +201,13 @@ describe("on the real server", () => {
         environmentId: ORG_A.environmentId,
       },
     ]);
-    const row = () => db.prepare("SELECT callback_url FROM job_history WHERE job_id = 'JOB09999'").get();
-    await waitFor(() => row().callback_url === null, "the URL to be cleared");
+    const row = async () => await db.get("SELECT callback_url FROM job_history WHERE job_id = 'JOB09999'");
+    await waitFor(async () => (await row()).callback_url === null, "the URL to be cleared");
   });
 
   it("the URL is encrypted while it waits", async () => {
     const { body: job } = await servers.real("POST", "/api/jobs", { jcl: JCL, callbackUrl: `${HOOK}/enc?key=${SECRET}` });
-    const { callback_url: saved } = db.prepare("SELECT callback_url FROM job_history WHERE job_id = ?").get(job.jobId);
+    const { callback_url: saved } = await db.get("SELECT callback_url FROM job_history WHERE job_id = ?", [job.jobId]);
     expect(saved).toMatch(/^v1:/);
     expect(saved).not.toContain(SECRET);
     finish(job.jobId);
