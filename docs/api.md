@@ -257,7 +257,8 @@ Errors: `400`.
 
 `GET /api/jobs/:id`
 
-Path parameter `id`: the job's complete API identifier.
+Path parameter `id`: the job's complete API identifier. Upper or lower case
+both work, on this and every other `/api/jobs/:id` route.
 
 Example request:
 

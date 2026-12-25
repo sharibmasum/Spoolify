@@ -36,7 +36,13 @@ const MOCK_RUN_TIMEOUT_MS = 15000;
 // A fake z/OSMF: jobs keyed by JES ID, in z/OSMF's own field names.
 const zosmf = vi.hoisted(() => ({ jobs: new Map(), next: 70001 }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@zowe/zos-jobs-for-zowe-sdk", () => ({
+// Spool content is read through the core SDK's REST client.
+vi.mock("@zowe/core-for-zowe-sdk", async (importOriginal) => ({
+  ...(await importOriginal()),
+  ZosmfRestClient: { getExpectString: async () => "IEF142I STEP1" },
+}));
+vi.mock("@zowe/zos-jobs-for-zowe-sdk", async (importOriginal) => ({
+  JobsConstants: (await importOriginal()).JobsConstants,
   SubmitJobs: {
     submitJcl: vi.fn(async (session, jcl) => {
       const jobname = /^\/\/(\S+)\s+JOB/m.exec(jcl)[1].toUpperCase();
@@ -48,6 +54,8 @@ vi.mock("@zowe/zos-jobs-for-zowe-sdk", () => ({
   GetJobs: {
     getStatus: vi.fn(async (session, jobname, jobid) => ({ ...zosmf.jobs.get(jobid) })),
     getJobsByParameters: vi.fn(async () => [...zosmf.jobs.values()].map((job) => ({ ...job }))),
+    getSpoolFiles: vi.fn(async () => [{ id: 1, ddname: "JESMSGLG", stepname: "JES2" }]),
+    getSpoolContent: vi.fn(async () => "IEF142I STEP1"),
   },
   CancelJobs: { cancelJob: vi.fn() },
 }));
@@ -590,4 +598,38 @@ describe("contract parity: bodies that can't be read (SPOOL-66)", () => {
     expect(real.status).toBe(400);
     expect(mock).toEqual(real);
   });
+});
+
+test("contract parity: a job ID works in any case on every job route (SPOOL-67)", async () => {
+  // Without LLM_API_KEY the real server has no model to ask, hence its 503s.
+  const jcl = "//CASEJOB JOB (ACCT)\n//S1 EXEC PGM=IEFBR14";
+  const submitted = (await askBoth("POST", "/api/jobs", { jcl })).map((res) => res.body);
+  const running = (await askBoth("POST", "/api/jobs", { jcl })).map((res) => res.body);
+  expect((await fetch(`${mockUrl}/api/jobs/${submitted[0].id}?environmentId=env_default`, { method: "DELETE" })).status).toBe(204);
+  Object.assign(zosmf.jobs.get(submitted[1].jobId), { status: "OUTPUT", retcode: "CC 0000" });
+
+  const cookie = realCookie;
+  const ask = async (base, method, path) => {
+    const res = await fetch(`${base}/api/jobs/${path}?environmentId=env_default`, { method, headers: { cookie } });
+    // An explanation says when it was generated.
+    return { status: res.status, body: (await res.text()).replace(/"generatedAt":"[^"]+"/, "") };
+  };
+  for (const [i, base] of [mockUrl, realUrl].entries()) {
+    const id = submitted[i].id;
+    const [file] = JSON.parse((await ask(base, "GET", `${id}/files`)).body);
+    for (const [method, suffix, status] of [
+      ["GET", "", 200],
+      ["GET", "/files", 200],
+      ["GET", `/files/${file.id}`, 200],
+      ["POST", "/explain", i === 0 ? 200 : 503],
+      ["POST", "/suggest-fix", i === 0 ? 200 : 503],
+      ["DELETE", "", 409],
+    ]) {
+      const upper = await ask(base, method, id + suffix);
+      const label = `${base === mockUrl ? "mock" : "real"} ${method} ${suffix}`;
+      expect(upper.status, label).toBe(status);
+      expect(await ask(base, method, id.toLowerCase() + suffix), label).toEqual(upper);
+    }
+    expect((await ask(base, "DELETE", running[i].id.toLowerCase())).status).toBe(204);
+  }
 });
