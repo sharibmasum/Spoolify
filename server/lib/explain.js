@@ -9,6 +9,7 @@
 // the routes) ever submits it. The job's text is wrapped in tags and treated as
 // data, so instructions hidden in spool output or JCL aren't followed.
 
+import { jobNameOf } from "./jcl.js";
 import { LlmUnavailableError } from "./llm.js";
 
 // Shared by both prompts: where the facts come from, and what may not be made up.
@@ -61,8 +62,6 @@ export const EXPLAIN_DD_NAMES = ["JESMSGLG", "JESJCL", "JESYSMSG"];
 // prompt says how many lines were left out, so nothing is cut silently.
 const MAX_LINES_PER_FILE = 1500;
 const HEAD_LINES = 300;
-
-const JOB_STATEMENT = /^\/\/[A-Z@#$][A-Z0-9@#$]{0,7}[ \t]+JOB(?:[ \t,]|$)/im;
 
 // Job text can't close the tags that wrap it, so it always reads as data,
 // however it is written.
@@ -131,7 +130,7 @@ export async function suggestFix(llm, job, files, jcl) {
   });
   const summary = typeof answer.data?.summary === "string" ? answer.data.summary.trim() : "";
   let suggestedJcl = typeof answer.data?.suggestedJcl === "string" ? answer.data.suggestedJcl : null;
-  if (suggestedJcl !== null && (!JOB_STATEMENT.test(suggestedJcl) || normalize(suggestedJcl) === normalize(jcl))) {
+  if (suggestedJcl !== null && (!jobNameOf(suggestedJcl) || normalize(suggestedJcl) === normalize(jcl))) {
     suggestedJcl = null;
   }
   if (!summary && suggestedJcl === null) throw new LlmUnavailableError("empty");

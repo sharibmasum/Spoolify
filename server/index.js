@@ -10,6 +10,7 @@ import { createChainRouter } from "./routes/chain-routes.js";
 import { getSubmittedJcl, listUnfinishedJobs, onJobFinished, recordStatus, recordSubmitted, setMemberRole } from "./lib/db.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
 import { createCallbackSender, createCallbackStore, encryptCallbackUrl, parseCallbackUrl } from "./lib/job-callbacks.js";
+import { JOB_STATEMENT_ERROR, jobNameOf } from "./lib/jcl.js";
 import { createJobWatcher } from "./lib/job-watcher.js";
 import { createChainRunner } from "./lib/jobChains.js";
 import { createEnvironmentScope } from "./lib/environment-scope.js";
@@ -59,7 +60,6 @@ const PORT = process.env.PORT || 4000;
 
 // Matches a bare JES ID (JOB00015) or a full API ID (HELLO-JOB00015).
 const JOB_REF = /^(?:([A-Z@#$][A-Z0-9@#$]{0,7})-)?([A-Z0-9]{1,8})$/;
-const JOB_STATEMENT = /^\/\/\S+\s+JOB(\s|$)/m;
 const VALID_OWNER = /^[A-Z@#$][A-Z0-9@#$]{0,7}$/;
 // environmentId is read by the environment scope, not here.
 const LIST_FILTERS = new Set(["owner", "name", "status", "environmentId"]);
@@ -160,9 +160,7 @@ const route = (handler, resource) => async (req, res) => {
 // tags (scheduleId, or chainId and chainStep) say what submitted the job, and
 // callback is where to send its result; see recordSubmitted.
 async function submitJcl(jcl, { owner, environmentId, ...tags }) {
-  if (typeof jcl !== "string" || !JOB_STATEMENT.test(jcl)) {
-    throw new HttpError(400, "jcl must be a string containing a JOB statement");
-  }
+  if (!jobNameOf(jcl)) throw new HttpError(400, JOB_STATEMENT_ERROR);
 
   const job = await SubmitJobs.submitJcl(buildSession(environmentId), jcl);
   // Every job runs under the environment's shared mainframe account, so the owner

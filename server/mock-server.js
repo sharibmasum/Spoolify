@@ -10,6 +10,7 @@ import { EnvironmentError } from "./lib/environments.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
 import { createCallbackSender, parseCallbackUrl } from "./lib/job-callbacks.js";
 import { createChainRunner } from "./lib/jobChains.js";
+import { JOB_STATEMENT_ERROR, jobNameOf } from "./lib/jcl.js";
 import { createLlm } from "./lib/llm.js";
 import { newTargetId, targetHint } from "./lib/notification-targets.js";
 import { createKeyRouter } from "./routes/key-routes.js";
@@ -372,16 +373,8 @@ class SubmitError extends Error {}
 // tags say where the job runs (environmentId, orgId) and what submitted it; see
 // recordSubmitted. Throws SubmitError (a 400) for bad input.
 function submitJcl({ jcl, owner = "SHARIB", mockResult = "CC 0000" }, tags) {
-  if (typeof jcl !== "string" || !jcl.trim()) {
-    throw new SubmitError("jcl must be a nonempty string");
-  }
-
-  const jobStatement =
-    /^\/\/([A-Z@#$][A-Z0-9@#$]{0,7})[ \t]+JOB(?:[ \t,]|$)/im.exec(jcl);
-
-  if (!jobStatement) {
-    throw new SubmitError("jcl must contain a valid JOB statement");
-  }
+  const name = jobNameOf(jcl);
+  if (!name) throw new SubmitError(JOB_STATEMENT_ERROR);
 
   if (typeof owner !== "string" || !validName.test(owner)) {
     throw new SubmitError("Invalid owner name");
@@ -391,7 +384,6 @@ function submitJcl({ jcl, owner = "SHARIB", mockResult = "CC 0000" }, tags) {
     throw new SubmitError("Invalid mockResult");
   }
 
-  const name = jobStatement[1].toUpperCase();
   const jobId = `JOB${String(nextJobNumber++).padStart(5, "0")}`;
   const job = {
     id: `${name}-${jobId}`,
