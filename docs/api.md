@@ -139,6 +139,9 @@ Body:
   or `ABEND S0C7`. Defaults to `CC 0000`.
 - `environmentId` (optional while the caller's organization has one
   environment): where the job runs. See "Environment routing".
+- `callbackUrl` (optional): where to send the job's result when it ends. An
+  `https` URL of at most 2048 characters, with no user name or password in it.
+  Anything else is a `400` and the job is not submitted. See "Job callback".
 
 Job names follow the same character rules as owner names.
 Names and owners are normalized to uppercase.
@@ -168,6 +171,36 @@ Response: `201 Created`, with a Location header pointing to the job.
 ```
 
 Errors: `400`, `413`, `415`, and `401` on the real server when not logged in.
+
+### Job callback
+
+Since SPOOL-53 (FR-26), when a job submitted with a `callbackUrl` reaches
+`OUTPUT`, Spoolify sends its final job object there as
+`POST` with `Content-Type: application/json`:
+
+```json
+{
+  "id": "HELLOJOB-JOB00015",
+  "jobId": "JOB00015",
+  "name": "HELLOJOB",
+  "owner": "SHARIB",
+  "status": "OUTPUT",
+  "returnCode": "CC 0000",
+  "environmentId": "env_default"
+}
+```
+
+- Any `2xx` answer within 10 seconds counts as delivered, and nothing more is
+  sent. Otherwise it is tried up to 3 more times, after 5 s, 30 s and 2 min.
+- It is sent for every ending, `CANCELED` and failures included. Check
+  `returnCode`.
+- The real server looks for finished jobs every 5 seconds (`JOB_WATCH_MS`), for
+  a day after they were submitted. The callback survives a server restart. A
+  restart in the middle of sending can repeat it, so treat a second one for the
+  same `id` as the same event.
+- The URL is a secret: no response ever contains it, and it isn't logged.
+
+[ci-integration.md](ci-integration.md) shows a pipeline using it.
 
 ## 2. List jobs
 
