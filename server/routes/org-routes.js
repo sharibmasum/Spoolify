@@ -8,13 +8,15 @@ import { EnvironmentError } from "../lib/environments.js";
 // (roles maps each organization the user belongs to onto their role there) or null.
 //
 // Only platform admins create organizations. Registering an environment needs the
-// admin role in that organization (SPOOL-39), or a platform admin. Anyone who isn't
+// admin role in that organization (SPOOL-39), or a platform admin, and so does
+// turning its AI assist on or off (SPOOL-77). Anyone who isn't
 // a member gets 404 for the organization, so the response doesn't reveal which
 // organization IDs exist (NFR-03); a member without the role gets 403.
 
 const ORG_ID = /^org_[a-z0-9]{1,32}$/;
 const MAINFRAME_USER = /^[A-Z@#$][A-Z0-9@#$]{0,7}$/;
 const ORG_FIELDS = new Set(["name"]);
+const ORG_SETTINGS = new Set(["aiEnabled"]);
 const ENVIRONMENT_FIELDS = new Set(["name", "zosmfBaseUrl", "username", "password"]);
 
 const fail = (status, message) => {
@@ -138,6 +140,16 @@ export function createOrgRouter(store, { currentUser }) {
     "/api/orgs/:id",
     route((req, res) => {
       res.json(visibleOrg(req, requireUser(req)));
+    })
+  );
+
+  router.patch(
+    "/api/orgs/:id",
+    route((req, res) => {
+      const org = orgWithRole(req, "admin");
+      const { aiEnabled } = readBody(req, ORG_SETTINGS);
+      if (typeof aiEnabled !== "boolean") fail(400, "aiEnabled must be true or false");
+      res.json(store.setAiEnabled(org.id, aiEnabled));
     })
   );
 

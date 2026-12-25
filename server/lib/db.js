@@ -245,6 +245,10 @@ export const MIGRATIONS = [
      WHERE newer.api_id = job_history.api_id AND newer.source = job_history.source
        AND newer.environment_id IS job_history.environment_id AND newer.id > job_history.id
    );`,
+
+  // 13: AI assist per organization (SPOOL-77, FR-23/24). Off until an admin turns it
+  // on, for existing organizations too, because it sends job output to an LLM provider.
+  `ALTER TABLE organizations ADD COLUMN ai_enabled INTEGER NOT NULL DEFAULT 0 CHECK (ai_enabled IN (0, 1));`,
 ];
 
 db.transaction(() => {
@@ -708,6 +712,11 @@ export function insertOrganization({ id, name }) {
 
 export function getOrganization(id) {
   return db.prepare("SELECT * FROM organizations WHERE id = ?").get(id) ?? null;
+}
+
+export function setOrganizationAi(id, enabled) {
+  db.prepare("UPDATE organizations SET ai_enabled = ? WHERE id = ?").run(enabled ? 1 : 0, id);
+  return getOrganization(id);
 }
 
 export function listOrganizations() {

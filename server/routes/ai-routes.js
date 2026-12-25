@@ -5,22 +5,31 @@ import { LlmUnavailableError } from "../lib/llm.js";
 // AI assist routes (RA-03, RA-04, RA-05; FR-23/24; docs/ai-assist.md). Mounted
 // by both servers, each with its own llm from lib/llm.js (the mock server's
 // uses the built-in mock provider unless LLM_API_KEY is set) and its own:
+//   read     – the environment scope for reads
 //   write    – the access check for job writes (operator+ on the real server)
 //   loadJob  – (req) => { job, files: [{ ddName, content }], jcl } for
 //              req.params.id in req.environment. jcl is the JCL the job was
 //              submitted with, or null if Spoolify didn't submit it. Rejects
 //              with an error carrying the HTTP status to send (404 for an
 //              unknown job).
+//   aiEnabled – (orgId) => whether that organization's admin turned AI assist on
 //
 // Nothing here submits, cancels or changes a job (PRD §3, §15). A suggested
 // fix is only returned; a person opens it in the editor and decides.
 
-export function createAiRouter(llm, { write, loadJob }) {
+export function createAiRouter(llm, { read, write, loadJob, aiEnabled }) {
   const router = express.Router();
 
-  // Whether to offer AI assist, and which model answers. Never the API key (NFR-06).
-  router.get("/api/ai/status", (req, res) => {
-    res.json(llm.status());
+  // Off for the organization (SPOOL-77): refuse before anything is read or sent.
+  const requireAi = (req, res, next) => {
+    if (aiEnabled(req.environment.orgId)) return next();
+    res.status(403).json({ error: "AI assist is off for this organization. An admin can turn it on." });
+  };
+
+  // Whether to offer AI assist in this environment, and which model answers. Never the API key (NFR-06).
+  router.get("/api/ai/status", read, (req, res) => {
+    const status = llm.status();
+    res.json({ ...status, enabled: status.enabled && aiEnabled(req.environment.orgId) });
   });
 
   // Loads a finished job and answers with run({ job, files, jcl }). Every AI
@@ -47,6 +56,7 @@ export function createAiRouter(llm, { write, loadJob }) {
   router.post(
     "/api/jobs/:id/explain",
     write,
+    requireAi,
     aiAction("Explain", ({ job, files }) => explainJob(llm, job, files))
   );
 
@@ -55,6 +65,7 @@ export function createAiRouter(llm, { write, loadJob }) {
   router.post(
     "/api/jobs/:id/suggest-fix",
     write,
+    requireAi,
     aiAction("Suggest a fix", ({ job, files, jcl }) => {
       if (!jcl) {
         return {
