@@ -2,14 +2,13 @@
 
 How Spoolify tells people about job, chain and schedule events without an open browser tab (PRD §6 FR-21, §7 NFR-05).
 
-Built so far:
+All of it is built:
 
 - **Webhook delivery** (MF-04, SPOOL-43) and **email delivery** (MF-05, SPOOL-44), both with the same retry/backoff, in `server/lib/notifications.js`.
 - **Notification targets** (MF-03, SPOOL-42): `POST`/`GET /api/notifications`, saved per organization or per user, each with its latest delivery result. See [Targets](#targets) and [api.md](api.md) §§31–32.
+- **Event wiring** (MF-06, SPOOL-45): the real server fires the events below at the saved targets. See [When events fire](#when-events-fire). `npm run notify:test` (below) still sends a sample event to try delivery by itself.
 
-Still to come: **event wiring** (MF-06, SPOOL-45), firing events from the scheduler and chain engine into delivery.
-
-Until MF-06 lands nothing in the running server sends notifications. `npm run notify:test` (below) is the way to try delivery today.
+The mock server never sends notifications: it keeps targets so the API and the web app work, but no job, chain or schedule there triggers one.
 
 ## Targets
 
@@ -20,7 +19,7 @@ A target is where notifications go: one email address or webhook URL, subscribed
 - **The address or URL is encrypted** with `SPOOLIFY_SECRET_KEY`, like environment credentials, because webhook URLs carry their secret. The API shows a webhook only as `https://host/…`.
 - **Failures are visible.** Each target keeps its latest delivery result (`lastDelivery` in the API). `recordDelivery(targetId, result)` saves what `sendWebhook`/`sendEmail` resolved to, so a failed delivery shows up for whoever can see the target: the organization's admins for an org target.
 
-For MF-06, `targetsForEvent(orgId, eventType)` returns every target in the organization subscribed to that event, with the real, decrypted address or URL, ready to pass to `sendWebhook`/`sendEmail`. It is for the server only; never send its result to a client.
+`targetsForEvent(orgId, eventType)` returns every target in the organization subscribed to that event, with the real, decrypted address or URL, ready to pass to `sendWebhook`/`sendEmail`. It is for the server only; never send its result to a client.
 
 ## Event types
 
@@ -31,7 +30,27 @@ For MF-06, `targetsForEvent(orgId, eventType)` returns every target in the organ
 | `chain.completed` | Every step of a chain succeeded | `chain` |
 | `schedule.failed` | A schedule could not submit its job | `schedule` |
 
-Every event also has `occurredAt` (ISO 8601). MF-06 decides exactly when each event fires.
+Every event also has `occurredAt` (ISO 8601).
+
+## When events fire
+
+`server/lib/notification-events.js` turns what happens into events and sends each one to the saved targets of the organization it happened in (the organization of the environment the job, chain or schedule belongs to).
+
+| Event | Fires when | Not when |
+|---|---|---|
+| `job.failed` | A job submitted through Spoolify reaches `OUTPUT` with a failing return code: `CC 0005` or higher, `ABEND …`, `JCL ERROR`, `SEC ERROR`, or none | The job passed (`CC 0000` to `CC 0004`, the same rule chains use), or was `CANCELED` (someone chose that), or was not submitted through Spoolify |
+| `chain.failed`, `chain.completed` | A chain ends by itself: a step failed or could not be submitted, or every step passed | The chain was canceled, or was marked failed because the server restarted |
+| `schedule.failed` | A schedule's fire could not submit its job (the same message as the schedule's `lastError`) | The job was submitted and then failed. That is a `job.failed` |
+
+- **Once only.** A job is reported when it first reaches `OUTPUT`, which the job stream, `GET /api/jobs`, `GET /api/jobs/:id` and chain polling all notice. Looking at it again later reports nothing. Jobs that a chain or schedule submitted fire `job.failed` as well as the chain's or schedule's own event, so a target subscribed to both hears about both.
+- **Who hears about it.** Every `org` target in the organization that subscribes to the event. A `user` target only hears about its creator's own jobs, chains and schedules, so a personal alert is never about someone else's work. An event with no owner reaches `org` targets only.
+- **The job's `owner`** in the event is the Spoolify user who submitted it, not the shared mainframe account.
+- **A chain's `name`** in the event is its step names joined with `→`, since chains have no name of their own.
+- **The result is saved.** Each delivery's final result is saved on its target (`lastDelivery`), so a target whose webhook keeps failing, or an email target with no `SMTP_URL`, shows up for the admins who can see it.
+
+### Never blocking
+
+Finding the targets and sending run on a later tick of the server (`setImmediate`), after the job's status is saved and the stream has written it to its listeners. A webhook that never answers only holds up its own retries. The stream, job submission, chains and schedules carry on, and one slow target doesn't hold up the others. Every hook is wrapped so a bug in notification code can't break a status update, a chain or a schedule.
 
 ## Webhook delivery
 
@@ -101,7 +120,7 @@ Webhooks and email follow the same rules.
 
 ## Never blocking the caller
 
-`sendWebhook(url, event, { targetId })` and `sendEmail(to, event, { targetId })` never throw and never makes its caller wait on the endpoint. It returns a promise for the final result, which callers may ignore. All waiting happens on timers, so a slow or broken webhook or mail server only holds up its own retries, never job submission or `GET /api/stream` (the PRD §8 isolation rule MF-06 builds on).
+`sendWebhook(url, event, { targetId })` and `sendEmail(to, event, { targetId })` never throw and never makes its caller wait on the endpoint. It returns a promise for the final result, which callers may ignore. All waiting happens on timers, so a slow or broken webhook or mail server only holds up its own retries, never job submission or `GET /api/stream` (the PRD §8 isolation rule, kept by [When events fire](#when-events-fire)).
 
 ## Secrets (NFR-06)
 
