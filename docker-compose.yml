@@ -21,7 +21,8 @@ services:
       dockerfile: web/Dockerfile
     restart: unless-stopped
     ports:
-      - "${SPOOLIFY_PORT:-8080}:80"
+      # This machine only: logins need HTTPS before anyone else can use it (docs/deploy.md).
+      - "${SPOOLIFY_LISTEN:-127.0.0.1:8080}:80"
     depends_on:
       server:
         condition: service_healthy
