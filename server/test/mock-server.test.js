@@ -501,3 +501,66 @@ test("mock datasets require login and are scoped to the selected environment", a
   expect((await fetch(`${members}?environmentId=${environment.id}`, { headers })).status).toBe(404);
   expect((await fetch(`${member}?environmentId=${environment.id}`, { headers })).status).toBe(404);
 });
+
+// Sends the same request to both servers, logged in, and returns [mock, real] as
+// { status, body }. body is sent as is when it's a string, or else as JSON. The
+// environment is named because earlier tests give the mock a second one.
+async function askBoth(method, path, body) {
+  return Promise.all(
+    [mockUrl, realUrl].map(async (base) => {
+      const res = await fetch(`${base}${path}?environmentId=env_default`, {
+        method,
+        headers: { cookie: realCookie, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        body: body === undefined || typeof body === "string" ? body : JSON.stringify(body),
+      });
+      const text = await res.text();
+      return { status: res.status, body: text ? JSON.parse(text) : null };
+    })
+  );
+}
+
+describe("contract parity: the JOB statement check (SPOOL-65)", () => {
+  const STEP = "\n//S1 EXEC PGM=IEFBR14";
+  const runAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
+  test.each([
+    ["lowercase job", `//lower job (ACCT)${STEP}`],
+    ["a lowercase name", `//lower JOB (ACCT)${STEP}`],
+    ["a lowercase operation", `//LOWER job (ACCT)${STEP}`],
+    ["a 9-character name", `//TOOLONGNM JOB (ACCT)${STEP}`],
+    ["a name split from JOB by a line break", `//SPLIT\nJOB (ACCT)${STEP}`],
+    ["a name starting with a digit", `//1ABC JOB (ACCT)${STEP}`],
+    ["no JOB statement", STEP],
+    ["an empty string", ""],
+    ["a number", 5],
+    ["nothing", undefined],
+  ])("%s is refused by jobs, chains and schedules with one message", async (_, jcl) => {
+    const error = expect.stringMatching(/^jcl must be a string containing a valid JOB statement, in uppercase/);
+    for (const path of ["/api/jobs", "/api/schedules"]) {
+      const body = path === "/api/jobs" ? { jcl } : { jcl, runAt };
+      const [mock, real] = await askBoth("POST", path, body);
+      expect(real, path).toEqual({ status: 400, body: { error } });
+      expect(mock, path).toEqual(real);
+    }
+    const [mock, real] = await askBoth("POST", "/api/chains", { steps: [{ jcl }] });
+    expect(real.status).toBe(400);
+    expect(real.body.error).toMatch(/^Step 1: jcl must be a string containing a valid JOB statement, in uppercase/);
+    expect(mock).toEqual(real);
+  });
+
+  test.each([
+    ["an 8-character name", `//EIGHTCHR JOB (ACCT)${STEP}`],
+    ["national characters", `//@#$A JOB${STEP}`],
+    ["Windows line endings", `//CRLF JOB\r\n//S1 EXEC PGM=IEFBR14\r\n`],
+    ["a comment before it", `//* FIRST\n//AFTER\tJOB (ACCT)${STEP}`],
+  ])("%s is accepted by both", async (_, jcl) => {
+    for (const [path, body, status] of [
+      ["/api/jobs", { jcl }, 201],
+      ["/api/schedules", { jcl, runAt }, 201],
+      ["/api/chains", { steps: [jcl] }, 202],
+    ]) {
+      const [mock, real] = await askBoth("POST", path, body);
+      expect([mock.status, real.status], path).toEqual([status, status]);
+    }
+  });
+});

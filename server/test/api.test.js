@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, test } from "vitest";
+import { JOB_STATEMENT_ERROR } from "../lib/jcl.js";
 
 const serverDir = fileURLToPath(new URL("../", import.meta.url));
 let tempDir;
@@ -128,7 +129,7 @@ test("submit accepts valid JCL and reports invalid request bodies", async () => 
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jcl: "" }),
   });
   assert.equal(missingJcl.status, 400);
-  assert.equal((await readJson(missingJcl)).error, "jcl must be a nonempty string");
+  assert.equal((await readJson(missingJcl)).error, JOB_STATEMENT_ERROR);
 
   const badJcl = await fetch(`${mockBaseUrl}/api/jobs`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jcl: "//STEP1 EXEC PGM=IEFBR14" }),
