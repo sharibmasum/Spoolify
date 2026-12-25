@@ -8,6 +8,7 @@ import { DEFAULT_ENVIRONMENT_ID, DEFAULT_ORG_ID, recordStatus, recordSubmitted }
 import { createEnvironmentScope } from "./lib/environment-scope.js";
 import { EnvironmentError } from "./lib/environments.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
+import { createCallbackSender, parseCallbackUrl } from "./lib/job-callbacks.js";
 import { createChainRunner } from "./lib/jobChains.js";
 import { createLlm } from "./lib/llm.js";
 import { newTargetId, targetHint } from "./lib/notification-targets.js";
@@ -235,6 +236,17 @@ const allowedResults = new Set([
 let nextJobNumber =
   Math.max(...mockJobs.map((job) => Number(job.jobId.slice(3)))) + 1;
 
+// Job callbacks (SPOOL-53) work as on the real server, but are kept in memory, like
+// the jobs they belong to.
+const callbacks = new Map(); // job ID -> URL
+const sendCallbacks = createCallbackSender({
+  due: () =>
+    [...callbacks]
+      .filter(([id]) => jobs.get(id).status === "OUTPUT")
+      .map(([id, url]) => ({ id, job: jobs.get(id), url: () => url })),
+  done: (id) => callbacks.delete(id),
+});
+
 // Sends a job change to the stream clients listening to that job's environment.
 function broadcast(job) {
   const message = `data: ${JSON.stringify(job)}\n\n`;
@@ -258,6 +270,7 @@ function schedule(job) {
 
     broadcast(job);
     recordStatus(job, HISTORY_SOURCE);
+    sendCallbacks();
     schedule(job);
   }, 3000);
 
@@ -437,9 +450,11 @@ app.post("/api/jobs", open, (req, res) => {
 
   let job;
   try {
+    const callbackUrl = parseCallbackUrl(req.body.callbackUrl);
     job = submitJcl(req.body, { environmentId: req.environment.id, orgId: req.environment.orgId });
+    if (callbackUrl) callbacks.set(job.id, callbackUrl);
   } catch (error) {
-    if (!(error instanceof SubmitError)) throw error;
+    if (!(error instanceof SubmitError || error instanceof EnvironmentError)) throw error;
     return res.status(400).json({ error: error.message });
   }
 
@@ -529,6 +544,7 @@ app.delete("/api/jobs/:id", open, findJob, (req, res) => {
   broadcast(job);
   res.status(204).end();
   recordStatus(job, HISTORY_SOURCE);
+  sendCallbacks();
 });
 
 // The built-in mock LLM, so AI assist works with no .env; a real LLM_API_KEY uses the real provider.

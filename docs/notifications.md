@@ -42,7 +42,7 @@ Every event also has `occurredAt` (ISO 8601).
 | `chain.failed`, `chain.completed` | A chain ends by itself: a step failed or could not be submitted, or every step passed | The chain was canceled, or was marked failed because the server restarted |
 | `schedule.failed` | A schedule's fire could not submit its job (the same message as the schedule's `lastError`) | The job was submitted and then failed. That is a `job.failed` |
 
-- **Once only.** A job is reported when it first reaches `OUTPUT`, which the job stream, `GET /api/jobs`, `GET /api/jobs/:id` and chain polling all notice. Looking at it again later reports nothing. Jobs that a chain or schedule submitted fire `job.failed` as well as the chain's or schedule's own event, so a target subscribed to both hears about both.
+- **Once only.** A job is reported when it first reaches `OUTPUT`, which the job stream, `GET /api/jobs`, `GET /api/jobs/:id`, chain polling and, with nobody watching, the background job watcher (every 5 s, `server/lib/job-watcher.js`) all notice. Looking at it again later reports nothing. Jobs that a chain or schedule submitted fire `job.failed` as well as the chain's or schedule's own event, so a target subscribed to both hears about both.
 - **Who hears about it.** Every `org` target in the organization that subscribes to the event. A `user` target only hears about its creator's own jobs, chains and schedules, so a personal alert is never about someone else's work. An event with no owner reaches `org` targets only.
 - **The job's `owner`** in the event is the Spoolify user who submitted it, not the shared mainframe account.
 - **A chain's `name`** in the event is its step names joined with `→`, since chains have no name of their own.

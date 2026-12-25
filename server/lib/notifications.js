@@ -81,13 +81,35 @@ export async function sendWebhook(
   event,
   { targetId = "webhook", retryDelaysMs = RETRY_DELAYS_MS, attemptTimeoutMs = ATTEMPT_TIMEOUT_MS } = {},
 ) {
-  const body = JSON.stringify(buildPayload(event));
-  return withRetries(() => postOnce(url, body, attemptTimeoutMs), {
-    event,
-    targetId,
+  return postWithRetries(url, buildPayload(event), {
+    label: `Notification ${event.type} to ${targetId}`,
     retryDelaysMs,
-    secrets: [url],
+    attemptTimeoutMs,
   });
+}
+
+// Sends any JSON to one URL with the same retries. Also used for job callbacks
+// (job-callbacks.js). label names the delivery in log lines, never the URL.
+export async function postWithRetries(
+  url,
+  payload,
+  { label, retryDelaysMs = RETRY_DELAYS_MS, attemptTimeoutMs = ATTEMPT_TIMEOUT_MS },
+) {
+  const body = JSON.stringify(payload);
+  return withRetries(() => postOnce(url, body, attemptTimeoutMs), { label, retryDelaysMs, secrets: [url] });
+}
+
+// A URL this server may send to: https, at most 2048 characters, with no user name or
+// password in it. Returns it normalized, or null.
+export function parseHttpsUrl(value) {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text || text.length > 2048) return null;
+  try {
+    const url = new URL(text);
+    return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 // Sends one event to one email address over SMTP_URL, with the same retries.
@@ -128,13 +150,17 @@ export async function sendEmail(
 
   const message = { from: from?.trim() || defaultFrom(smtpUrl), to, ...buildEmail(event) };
   try {
-    return await withRetries(() => transport.sendMail(message), { event, targetId, retryDelaysMs, secrets });
+    return await withRetries(() => transport.sendMail(message), {
+      label: `Notification ${event.type} to ${targetId}`,
+      retryDelaysMs,
+      secrets,
+    });
   } finally {
     transport.close();
   }
 }
 
-async function withRetries(attemptOnce, { event, targetId, retryDelaysMs, secrets }) {
+async function withRetries(attemptOnce, { label, retryDelaysMs, secrets }) {
   const maxAttempts = retryDelaysMs.length + 1;
   let lastError = null;
 
@@ -146,12 +172,12 @@ async function withRetries(attemptOnce, { event, targetId, retryDelaysMs, secret
     } catch (err) {
       lastError = scrub(err.message, secrets);
       if (attempt < maxAttempts) {
-        console.error(`Notification ${event.type} to ${targetId}: attempt ${attempt} failed (${lastError}), retrying`);
+        console.error(`${label}: attempt ${attempt} failed (${lastError}), retrying`);
       }
     }
   }
 
-  console.error(`Notification ${event.type} to ${targetId}: failed after ${maxAttempts} attempts (${lastError})`);
+  console.error(`${label}: failed after ${maxAttempts} attempts (${lastError})`);
   return { status: "failed", attempts: maxAttempts, lastError };
 }
 
