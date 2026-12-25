@@ -1,0 +1,14 @@
+# Added to docker-compose.yml to run the real server with the settings in server/.env:
+#   docker compose -f docker-compose.yml -f docker-compose.real.yml up
+services:
+  server:
+    command: node index.js
+    env_file:
+      - path: server/.env
+        # Exactly as written. Otherwise Docker replaces a $ in a password, and the wrong
+        # login can lock the mainframe account. Needs Docker Compose 2.30 or newer.
+        format: raw
+    environment:
+      # The container's own, whatever server/.env says.
+      PORT: 4000
+      SPOOLIFY_DB: /data/spoolify.db
