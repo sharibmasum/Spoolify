@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import { CancelJobs, GetJobs, SubmitJobs } from "@zowe/zos-jobs-for-zowe-sdk";
+import { apiKeyAuth, createApiKeyStore } from "./lib/api-keys.js";
 import { currentUser, login, logout, me } from "./lib/auth.js";
 import { createAiRouter } from "./routes/ai-routes.js";
 import { createChainRouter } from "./routes/chain-routes.js";
@@ -19,6 +20,7 @@ import {
   toApiFile, toApiJob, validateDatasetPath,
 } from "./lib/mainframe.js";
 import { chainEvent, createNotifier, isFailedJob, jobFailedEvent, scheduleFailedEvent } from "./lib/notification-events.js";
+import { createKeyRouter } from "./routes/key-routes.js";
 import { createNotificationTargetStore } from "./lib/notification-targets.js";
 import { createNotificationRouter } from "./routes/notification-routes.js";
 import { createOrgRouter } from "./routes/org-routes.js";
@@ -30,6 +32,9 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
+// CI/CD callers send an API key instead of a session cookie (SPOOL-52, docs/auth.md).
+const apiKeys = createApiKeyStore();
+app.use(apiKeyAuth(apiKeys));
 
 // Every job, schedule, chain and history route works in one environment, and
 // only sees and runs things there (SPOOL-40, FR-20; lib/environment-scope.js).
@@ -327,6 +332,7 @@ app.delete(
 // Organizations and environments (SPOOL-38).
 app.use(createOrgRouter(environments, { currentUser }));
 app.use(createUserRouter({ setRole: setMemberRole, currentUser }));
+app.use(createKeyRouter(apiKeys, { currentUser }));
 // AI assist: off until LLM_API_KEY is set in server/.env (docs/ai-assist.md).
 // Explaining a job or suggesting a fix needs an operator, like the other job actions.
 app.use(

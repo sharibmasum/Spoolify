@@ -17,7 +17,7 @@ export const environmentBody = (name) => ({
 export const OPEN_WRITES = ["POST /api/login", "POST /api/logout"];
 
 // Each entry is [method, route pattern, path, body].
-export function writeRoutes({ scheduleId, chainId, orgId, jobId = "JOB00001", historyId = 999999, username = "OPER1" }) {
+export function writeRoutes({ scheduleId, chainId, orgId, jobId = "JOB00001", historyId = 999999, username = "OPER1", keyId = "key_00000000" }) {
   return {
     jobs: [
       ["POST", "/api/jobs", "/api/jobs", { jcl: JCL }],
@@ -46,6 +46,8 @@ export function writeRoutes({ scheduleId, chainId, orgId, jobId = "JOB00001", hi
     management: [
       ["POST", "/api/orgs/:id/environments", `/api/orgs/${orgId}/environments`, environmentBody("mgmt")],
       ["PATCH", "/api/users/:username", `/api/users/${username}`, { role: "operator" }],
+      ["POST", "/api/keys", "/api/keys", { name: "ci", role: "operator" }],
+      ["DELETE", "/api/keys/:id", `/api/keys/${keyId}`],
       ["POST", "/api/orgs", "/api/orgs", { name: "Another org" }],
     ],
   };
