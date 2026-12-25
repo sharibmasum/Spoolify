@@ -1,7 +1,7 @@
 import express from "express";
 import { hasRole } from "../lib/auth.js";
 import { EnvironmentError } from "../lib/environments.js";
-import { EVENT_TYPES } from "../lib/notifications.js";
+import { EVENT_TYPES, parseHttpsUrl } from "../lib/notifications.js";
 
 // POST /api/notifications and GET /api/notifications (SPOOL-42, FR-21, PRD §9.4,
 // §10). Mounted by both servers, each with its own store (notification-targets.js,
@@ -40,16 +40,9 @@ function parseTarget(kind, value) {
     if (target.length > 254 || !EMAIL.test(target)) fail(400, "target must be an email address");
     return target;
   }
-  let url;
-  try {
-    url = new URL(target);
-  } catch {
-    fail(400, "target must be an https webhook URL");
-  }
-  if (url.protocol !== "https:" || url.username || url.password || target.length > 2048) {
-    fail(400, "target must be an https webhook URL of at most 2048 characters, with no user name or password");
-  }
-  return url.href;
+  const url = parseHttpsUrl(target);
+  if (!url) fail(400, "target must be an https webhook URL of at most 2048 characters, with no user name or password");
+  return url;
 }
 
 function parseEvents(value) {
