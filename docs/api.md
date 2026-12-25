@@ -953,9 +953,10 @@ endpoint the organization uses. [environments.md](environments.md) explains the
 model, the health checks and the migration. How the job, schedule, chain and
 history routes pick an environment is under "Environment routing" below.
 
-All four routes need a login (`401` without one). Creating needs a platform
+All of these routes need a login (`401` without one). Creating needs a platform
 admin (`403` otherwise). Registering an environment needs the `admin` role in
-that organization, or a platform admin (`403` otherwise). Reading needs
+that organization, or a platform admin (`403` otherwise), and so does changing
+an organization's settings. Reading needs
 membership of that organization, with any role, or a platform admin. Any other
 organization, or an unknown ID, is `404`, so organization IDs can't be probed.
 `orgId` is never taken from the request.
@@ -967,8 +968,17 @@ environment is `healthy`.
 ### Organization shape
 
 ```json
-{ "id": "org_8f2c1a0b", "name": "Acme Insurance", "createdAt": "2026-12-03T15:00:00.000Z" }
+{
+  "id": "org_8f2c1a0b",
+  "name": "Acme Insurance",
+  "createdAt": "2026-12-03T15:00:00.000Z",
+  "aiEnabled": false
+}
 ```
+
+- `aiEnabled`: whether its admin has turned AI assist on (section 36). `false`
+  for every organization until then. On the mock, `org_default` starts with
+  `true`.
 
 Existing installs get one organization, `org_default`, named `Default`.
 
@@ -1063,7 +1073,7 @@ to. One user can have different roles in different organizations.
 | --- | --- |
 | `viewer` | Read only |
 | `operator` | Also submit and cancel jobs, manage schedules and chains, delete history |
-| `admin` | Also change roles, register environments and manage the organization's notification targets |
+| `admin` | Also change roles, register environments, turn AI assist on or off, and manage the organization's notification targets |
 
 On the real server, a `viewer` gets `403` from every route that changes
 something. Jobs, schedules, chains and history are checked against the role in
@@ -1221,19 +1231,24 @@ mock login is a platform admin, so it can use every mock environment.
 AI assist sends a job's own text to a hosted LLM (FR-23/24).
 [ai-assist.md](ai-assist.md) covers the configuration, the mock provider and
 how failures are handled. The provider and model are pinned in
-`config/llm.yaml`. It is off on the real server until `LLM_API_KEY` is set. The
-mock server uses a built-in mock LLM, so it works with no setup.
+`config/llm.yaml`. It is off on the real server until `LLM_API_KEY` is set and
+an admin turns it on for the organization (section 36). The mock server uses a
+built-in mock LLM and starts with it on in `org_default`, so it works with no
+setup.
 
 ## 28. AI assist status
 
-`GET /api/ai/status`. No login needed.
+`GET /api/ai/status`, optionally with `?environmentId=` (see "Environment
+routing", which also gives its `400`, `404` and `409` errors). No login needed for
+the default organization.
 
 ```json
 { "enabled": true, "provider": "anthropic", "model": "anthropic/claude-opus-5-5" }
 ```
 
-- `enabled`: whether AI actions can be used. `false` on the real server until
-  `LLM_API_KEY` is set.
+- `enabled`: whether AI actions can be used in this environment. `false` on the
+  real server until `LLM_API_KEY` is set, and on both servers while the
+  environment's organization has `aiEnabled: false`.
 - `provider`: `anthropic`, or `mock` on the mock server (unless it has a key).
 - `model`: what answers, as `provider/model-id`, or `mock`. The same value is
   returned with each AI answer.
@@ -1271,10 +1286,12 @@ Response: `200 OK` (PRD §9.6):
 Errors:
 
 - `401`, `403`: not logged in, or not an operator.
+- `403` with `{ "error": "AI assist is off for this organization. An admin can turn it on." }`:
+  on both servers. Nothing is read or sent.
 - `404`: the job doesn't exist in this environment.
 - `409`: the job hasn't finished yet.
-- `503` with `{ "error": "No AI suggestion available." }`: AI assist is off,
-  or the model failed, timed out, declined or gave an empty or cut-off answer.
+- `503` with `{ "error": "No AI suggestion available." }`: `LLM_API_KEY` isn't
+  set, or the model failed, timed out, declined or gave an empty or cut-off answer.
   Show that message rather than a blank (NFR-04).
 
 ## 30. Suggest a fix for a job
@@ -1487,3 +1504,17 @@ Errors: `401`, `403`, `404` (no such key in the caller's organization).
 The mock has all three routes with the same rules, shapes and errors, kept in
 memory. Its job, schedule, chain and history writes stay open to everyone, so a
 `viewer` key is not refused there.
+
+## 36. Turn AI assist on or off
+
+`PATCH /api/orgs/:id` with `Content-Type: application/json` (SPOOL-77). Needs the
+`admin` role in that organization, or a platform admin.
+
+```json
+{ "aiEnabled": true }
+```
+
+- `aiEnabled` (required): a boolean. It applies from the next request.
+
+Response: `200 OK`, with the organization. Errors: `400` (bad or unknown field),
+`401`, `403`, `404`, `415`.
