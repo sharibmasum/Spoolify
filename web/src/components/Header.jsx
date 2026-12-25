@@ -1,6 +1,6 @@
-const NAV_ITEMS = ["Jobs", "History", "Chains", "Schedules", "Datasets", "Queues", "Logs"];
-
+// pages: the page names to link to, from App.jsx, so every link opens a page.
 export default function Header({
+  pages,
   activePage = "Jobs",
   onNavigate,
   user,
@@ -18,7 +18,7 @@ export default function Header({
       </div>
 
       <nav className="app-header__nav">
-        {NAV_ITEMS.map((item) => (
+        {pages.map((item) => (
           <a
             key={item}
             href="#"
@@ -28,7 +28,7 @@ export default function Header({
             aria-current={item === activePage ? "page" : undefined}
             onClick={(e) => {
               e.preventDefault();
-              onNavigate?.(item);
+              onNavigate(item);
             }}
           >
             {item}

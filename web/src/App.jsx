@@ -15,7 +15,7 @@ import Datasets from "./pages/Datasets.jsx";
 import { newestFirst } from "./lib/jobs.js";
 import { useJobStream } from "./lib/useJobStream.js";
 
-// Header items that have a page. Others (Queues, Logs) do nothing yet.
+// Every page, in the order the header links to them.
 const PAGES = ["Jobs", "History", "Chains", "Schedules", "Datasets"];
 
 export default function App() {
@@ -168,7 +168,8 @@ function SignedInDashboard({ user, onLogout, loggingOut, sessionError }) {
     <div className="page-shell">
       <Header
         activePage={page}
-        onNavigate={(item) => { if (PAGES.includes(item)) setPage(item); }}
+        pages={PAGES}
+        onNavigate={setPage}
         user={user}
         onLogout={onLogout}
         loggingOut={loggingOut}
