@@ -23,7 +23,8 @@ Each job times out after 5 minutes, so a run that breaks NFR-07's limit fails
 instead of passing slowly. A new push to the same PR cancels the older run.
 New test files are picked up automatically: anything `npm test` runs, CI runs.
 Browser e2e is not part of this workflow; it runs as `web-smoke` in
-`test.yml` (see Browser smoke tests).
+`test.yml` (see Browser smoke tests). `images.yml` builds and smoke tests the
+container images ([deploy.md](deploy.md)).
 
 **Blocking merges needs branch protection, set by a repository admin** (the
 workflow can't do it itself). In GitHub: Settings → Branches → add a rule for

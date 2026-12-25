@@ -198,3 +198,14 @@ registered environments, so **the real server needs this key to submit or read j
 starts and history, schedules and chains are readable, but job routes return `500` ("environment env_default is not
 registered"). Add the key and restart to fix that. Keep the key: if you lose it, every environment's credentials
 have to be entered again. The mock server doesn't need it.
+
+## 6. Or run it in containers
+
+With Docker installed, this runs the mock server and the web app with nothing else to set up. Open
+http://localhost:8080 and log in with any username and password:
+
+```bash
+docker compose up --build
+```
+
+[deploy.md](deploy.md) covers running the real server this way and deploying it.

@@ -389,6 +389,7 @@ This PRD says *what* to build. It is not where "how a feature actually works" be
 | `docs/notifications.md` | Event types, delivery, retry/backoff behavior | FR-21 |
 | `docs/ai-assist.md` | Exactly what gets sent to the LLM, the grounding/guardrail prompt, and why it never auto-submits | FR-23/24 |
 | `docs/ci-integration.md` | How a pipeline authenticates with an API key and consumes the job callback | FR-25/26 |
+| `docs/deploy.md` | How the container images are built, configured and deployed | FR-27 |
 
 If a new feature area isn't on this list by the time it ships, that's a gap in the PR, not something to leave for later.
 
