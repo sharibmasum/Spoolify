@@ -119,7 +119,7 @@ beforeEach(() => {
 describe("POST /api/orgs", () => {
   it("creates an organization for a platform admin", async () => {
     const res = await admin.post("/api/orgs").send({ name: "  Acme Insurance " }).expect(201);
-    expect(Object.keys(res.body).sort()).toEqual(["createdAt", "id", "name"]);
+    expect(Object.keys(res.body).sort()).toEqual(["aiEnabled", "createdAt", "id", "name"]);
     expect(res.body).toMatchObject({ id: expect.stringMatching(/^org_[0-9a-f]{8}$/), name: "Acme Insurance" });
     expect(res.headers.location).toBe(`/api/orgs/${res.body.id}`);
     expect(Date.parse(res.body.createdAt)).not.toBeNaN();
@@ -342,7 +342,7 @@ describe("migrating an existing install (NFR-01)", () => {
     try {
       const migrated = await import("../lib/db.js");
       expect(migrated.db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
-      expect(migrated.getOrganization(DEFAULT_ORG_ID)).toMatchObject({ id: DEFAULT_ORG_ID, name: "Default" });
+      expect(migrated.getOrganization(DEFAULT_ORG_ID)).toMatchObject({ id: DEFAULT_ORG_ID, name: "Default", ai_enabled: 0 });
       for (const [table, rows] of Object.entries(before)) {
         const after = migrated.db.prepare(`SELECT * FROM ${table}`).all();
         // Migration 8 (SPOOL-40) puts them in env_default, the environment the
@@ -502,6 +502,38 @@ describe("background health checks", () => {
   });
 });
 
+// SPOOL-77: AI assist per organization. What the switch does is in explain.test.js.
+describe("PATCH /api/orgs/:id", () => {
+  it("starts off, and only that organization's admin or a platform admin can change it", async () => {
+    const org = (await admin.post("/api/orgs").send({ name: "AI org" }).expect(201)).body;
+    const path = `/api/orgs/${org.id}`;
+    expect(org.aiEnabled).toBe(false);
+    const agents = {};
+    for (const role of ["admin", "operator", "viewer"]) {
+      agents[role] = await loginAs(`AI${role.slice(0, 5).toUpperCase()}`, { orgId: org.id, role });
+    }
+
+    expect((await agents.admin.patch(path).send({ aiEnabled: true }).expect(200)).body).toEqual({ ...org, aiEnabled: true });
+    for (const role of ["operator", "viewer"]) await agents[role].patch(path).send({ aiEnabled: false }).expect(403);
+    await request(base).patch(path).send({ aiEnabled: false }).expect(401);
+    await member.patch(path).send({ aiEnabled: false }).expect(404);
+    await agents.admin.patch(`/api/orgs/${DEFAULT_ORG_ID}`).send({ aiEnabled: true }).expect(404);
+
+    expect((await agents.viewer.get(path).expect(200)).body.aiEnabled).toBe(true);
+    expect((await admin.get(`/api/orgs/${DEFAULT_ORG_ID}`).expect(200)).body.aiEnabled).toBe(false);
+    await admin.patch(path).send({ aiEnabled: false }).expect(200);
+    expect((await agents.viewer.get(path).expect(200)).body.aiEnabled).toBe(false);
+  });
+
+  it.each([{}, { aiEnabled: "true" }, { aiEnabled: null }, { aiEnabled: 1 }, { aiEnabled: true, name: "X" }])(
+    "rejects %j with 400",
+    async (body) => {
+      await admin.patch(`/api/orgs/${DEFAULT_ORG_ID}`).send(body).expect(400);
+      expect((await admin.get(`/api/orgs/${DEFAULT_ORG_ID}`)).body.aiEnabled).toBe(false);
+    }
+  );
+});
+
 describe("mock server parity", () => {
   it("serves the same organization and environment shapes", async () => {
     const port = await freePort();
@@ -521,8 +553,13 @@ describe("mock server parity", () => {
       await api.post("/api/login").send({ username: "mockuser", password: "x" }).expect(200);
 
       const { body: org } = await api.post("/api/orgs").send({ name: "Mock Org" }).expect(201);
-      expect(Object.keys(org).sort()).toEqual(["createdAt", "id", "name"]);
+      expect(Object.keys(org).sort()).toEqual(["aiEnabled", "createdAt", "id", "name"]);
       expect((await api.get(`/api/orgs/${org.id}`).expect(200)).body).toEqual(org);
+      expect(org.aiEnabled).toBe(false);
+      await anon.patch(`/api/orgs/${org.id}`).send({ aiEnabled: true }).expect(401);
+      await api.patch(`/api/orgs/${org.id}`).send({ aiEnabled: "yes" }).expect(400);
+      expect((await api.patch(`/api/orgs/${org.id}`).send({ aiEnabled: true }).expect(200)).body).toEqual({ ...org, aiEnabled: true });
+      expect((await api.get(`/api/orgs/${org.id}`).expect(200)).body.aiEnabled).toBe(true);
 
       const res = await api.post(`/api/orgs/${org.id}/environments`).send(validEnv()).expect(201);
       expect(Object.keys(res.body).sort()).toEqual([...ENV_FIELDS].sort());

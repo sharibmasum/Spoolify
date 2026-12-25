@@ -121,9 +121,10 @@ async function startReal() {
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${fakeLlm.address().port}`,
   });
 
-  const [{ default: bcrypt }, { saveUser, getEnvironment }] = await Promise.all([import("bcryptjs"), import("../lib/db.js")]);
+  const [{ default: bcrypt }, { saveUser, getEnvironment, setOrganizationAi }] = await Promise.all([import("bcryptjs"), import("../lib/db.js")]);
   saveUser("OPER", bcrypt.hashSync("explain-pass-1", 4));
   saveUser("VIEWR", bcrypt.hashSync("explain-pass-2", 4), { role: "viewer" });
+  setOrganizationAi("org_default", true); // off by default (SPOOL-77)
   await import("../index.js");
 
   for (let tries = 0; ; tries += 1) {
@@ -499,5 +500,61 @@ describe("POST /api/jobs/:id/suggest-fix on the real server", () => {
     Object.assign(zosmf.jobs.get(job.jobId), { status: "ACTIVE", retcode: null });
     expect((await suggest(realUrl, job.id, cookies.oper)).status).toBe(409);
     expect(llmRequests).toHaveLength(0);
+  });
+});
+
+describe("the organization's AI switch (SPOOL-77)", () => {
+  const OFF = "AI assist is off for this organization. An admin can turn it on.";
+  const status = async (base, cookie, query = "") =>
+    (await fetch(`${base}/api/ai/status${query}`, { headers: cookie ? { cookie } : {} })).json();
+
+  it("real server: off refuses before the job is read or anything is sent, and on works again", async () => {
+    const { setOrganizationAi } = await import("../lib/db.js");
+    const { GetJobs } = await import("@zowe/zos-jobs-for-zowe-sdk");
+    const jobid = `JOB${zosmf.next++}`;
+    zosmf.jobs.set(jobid, { jobname: "SWITCH", jobid, owner: "Z99999", status: "OUTPUT", retcode: "CC 0008" });
+    expect(await status(realUrl, cookies.oper)).toMatchObject({ enabled: true, provider: "anthropic" });
+
+    setOrganizationAi("org_default", false);
+    try {
+      GetJobs.getStatus.mockClear();
+      expect(await status(realUrl, cookies.oper)).toMatchObject({ enabled: false, provider: "anthropic" });
+      for (const call of [explain, suggest]) {
+        const res = await call(realUrl, `SWITCH-${jobid}`, cookies.oper);
+        expect([res.status, await res.json()]).toEqual([403, { error: OFF }]);
+        expect((await call(realUrl, `SWITCH-${jobid}`)).status).toBe(401);
+      }
+      expect(GetJobs.getStatus).not.toHaveBeenCalled();
+      expect(llmRequests).toHaveLength(0);
+    } finally {
+      setOrganizationAi("org_default", true);
+    }
+    expect((await explain(realUrl, `SWITCH-${jobid}`, cookies.oper)).status).toBe(200);
+  });
+
+  it("mock server: on in the default organization, off in a new one until it is turned on", async () => {
+    const json = { "content-type": "application/json" };
+    const login = await fetch(`${mockUrl}/api/login`, { method: "POST", headers: json, body: JSON.stringify({ username: "AIORG", password: "x" }) });
+    const cookie = login.headers.get("set-cookie").split(";")[0];
+    const send = async (method, path, body) =>
+      (await fetch(`${mockUrl}${path}`, { method, headers: { ...json, cookie }, body: JSON.stringify(body) })).json();
+    const org = await send("POST", "/api/orgs", { name: "AI off" });
+    const env = await send("POST", `/api/orgs/${org.id}/environments`, {
+      name: "dev", zosmfBaseUrl: "https://zosmf.example.com", username: "Z1", password: "x",
+    });
+    const query = `?environmentId=${env.id}`;
+    expect((await status(mockUrl, cookie)).enabled).toBe(true);
+    expect((await status(mockUrl, cookie, query)).enabled).toBe(false);
+    const job = await send("POST", "/api/jobs", { jcl: "//AIOFF JOB", environmentId: env.id });
+    for (const action of ["explain", "suggest-fix"]) {
+      const res = await fetch(`${mockUrl}/api/jobs/${job.id}/${action}${query}`, { method: "POST", headers: { cookie } });
+      expect([res.status, await res.json()]).toEqual([403, { error: OFF }]);
+    }
+
+    await send("PATCH", `/api/orgs/${org.id}`, { aiEnabled: true });
+    expect((await status(mockUrl, cookie, query)).enabled).toBe(true);
+    // Past the switch: refused only because the job is still running.
+    const res = await fetch(`${mockUrl}/api/jobs/${job.id}/explain${query}`, { method: "POST", headers: { cookie } });
+    expect(res.status).toBe(409);
   });
 });
