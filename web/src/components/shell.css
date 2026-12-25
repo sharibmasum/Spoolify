@@ -162,6 +162,13 @@
   border-radius: var(--radius-md);
 }
 
+/* Above the list, when it can't be kept up to date */
+.job-list__notice {
+  margin: 0 0 var(--space-3) 0;
+  color: var(--status-output-fail);
+  font-size: var(--text-sm);
+}
+
 /* Status badge */
 .status-badge {
   display: inline-flex;

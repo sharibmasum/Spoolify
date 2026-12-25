@@ -188,7 +188,7 @@ function Dashboard({ page, setPage, environmentId }) {
     });
   }
 
-  const mode = useJobStream({
+  const { mode, error: streamError } = useJobStream({
     environmentId,
     onJob: upsertJob,
     onDelete: ({ id }) => setJobs((prev) => prev && prev.filter((job) => job.id !== id)),
@@ -197,11 +197,22 @@ function Dashboard({ page, setPage, environmentId }) {
 
   const selectedJob = jobs?.find((job) => job.id === selectedJobId);
 
+  // Why the list may be out of date (FR-15), or null while it is current.
+  let notice = null;
+  if (mode === "stopped") notice = streamError.message;
+  else if (streamError?.unreachable) notice = "Can't reach the server. Retrying…";
+  else if (streamError) notice = `Couldn't load jobs: ${streamError.message}`;
+
   let jobListContent;
   if (jobs) {
     const visibleJobs = jobs.filter((job) => matchesFilters(job, filters));
     jobListContent = (
       <>
+        {notice && (
+          <p className="job-list__notice" role="alert">
+            {notice} The jobs below may be out of date.
+          </p>
+        )}
         <FilterBar filters={filters} onChange={setFilters} />
         {jobs.length > 0 && visibleJobs.length === 0 ? (
           <div className="job-list__empty">No jobs match these filters.</div>
@@ -210,8 +221,8 @@ function Dashboard({ page, setPage, environmentId }) {
         )}
       </>
     );
-  } else if (mode === "polling") {
-    jobListContent = <div className="job-list__empty">Can't reach the server. Retrying…</div>;
+  } else if (notice) {
+    jobListContent = <div className="job-list__empty" role="alert">{notice}</div>;
   } else {
     jobListContent = <div className="job-list__empty">Loading jobs…</div>;
   }
