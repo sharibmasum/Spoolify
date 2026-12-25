@@ -1,5 +1,5 @@
 import express from "express";
-import { defaultEnvironment } from "../lib/environment-scope.js";
+import { defaultEnvironment, scopeOf } from "../lib/environment-scope.js";
 import { asyncHandler } from "../lib/error-handler.js";
 import { JOB_STATEMENT_ERROR, jobNameOf } from "../lib/jcl.js";
 import { ChainError } from "../lib/jobChains.js";
@@ -72,23 +72,22 @@ export function createChainRouter(
     write,
     route(async (req, res) => {
       if (!req.is("application/json")) throw new ChainError(415, "Content-Type must be application/json");
-      const { id: environmentId, orgId } = req.environment;
       const steps = parseSteps(req.body, stepFields);
-      const chain = await chains.create({ steps, owner: req.username ?? null, environmentId, orgId });
+      const chain = await chains.create({ steps, owner: req.username ?? null, ...scopeOf(req) });
       // 202: the chain runs in the background; poll GET /api/chains/:id for progress.
       res.status(202).location(`/api/chains/${chain.id}`).json(chain);
     })
   );
 
   router.get("/api/chains", read, route(async (req, res) => {
-    res.json(await chains.list(req.environment.id));
+    res.json(await chains.list(scopeOf(req)));
   }));
 
   router.get(
     "/api/chains/:id",
     read,
     route(async (req, res) => {
-      res.json(await chains.get(parseId(req), req.environment.id));
+      res.json(await chains.get(parseId(req), scopeOf(req)));
     })
   );
 
@@ -96,7 +95,7 @@ export function createChainRouter(
     "/api/chains/:id/history",
     read,
     route(async (req, res) => {
-      res.json(await chains.history(parseId(req), req.environment.id));
+      res.json(await chains.history(parseId(req), scopeOf(req)));
     })
   );
 
@@ -104,7 +103,7 @@ export function createChainRouter(
     "/api/chains/:id/cancel",
     write,
     route(async (req, res) => {
-      res.json(await chains.cancel(parseId(req), req.environment.id));
+      res.json(await chains.cancel(parseId(req), scopeOf(req)));
     })
   );
 

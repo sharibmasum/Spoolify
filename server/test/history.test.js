@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { db, getSubmittedJcl, listUnfinishedJobs, onJobFinished, recordStatus, recordSubmitted } from "../lib/db.js";
 import { MIGRATIONS } from "../lib/migrations.js";
 import { createHistoryRouter } from "../routes/history-routes.js";
+import { DEFAULT_SCOPE } from "./fixtures/scope.js";
 
 // Covers /api/history (docs/api.md §§8–10) with the default retention policy:
 // every query parameter and their combinations, get with jcl, delete, and every
@@ -42,8 +43,8 @@ async function startServer() {
 async function addJob(server, { name = "HELLO", owner = "SHARIB", status = "INPUT", returnCode = null, at } = {}) {
   jobCounter += 1;
   const jobId = `JOB${String(jobCounter).padStart(5, "0")}`;
-  const job = { id: `${name}-${jobId}`, jobId, name, owner, status: "INPUT", returnCode: null };
-  await recordSubmitted(job, `//${name} JOB (ACCT)\n//S1 EXEC PGM=IEFBR14`, server.source);
+  const job = { id: `${name}-${jobId}`, jobId, name, owner, status: "INPUT", returnCode: null, environmentId: DEFAULT_SCOPE.environmentId };
+  await recordSubmitted(job, `//${name} JOB (ACCT)\n//S1 EXEC PGM=IEFBR14`, server.source, DEFAULT_SCOPE);
   if (status !== "INPUT") await recordStatus({ ...job, status, returnCode }, server.source);
   const { id } = await db.get("SELECT id FROM job_history WHERE source = ? ORDER BY id DESC LIMIT 1", [server.source]);
   if (at) await db.run("UPDATE job_history SET submitted_at = ? WHERE id = ?", [at, id]);
@@ -405,9 +406,9 @@ function freePort() {
 // SPOOL-70: the mock restarts its job numbers and JES wraps its own, so two history
 // rows can have the same id. The server's job with that id is the newer one.
 describe("reused job IDs", () => {
-  const job = { id: "ABC-JOB00016", jobId: "JOB00016", name: "ABC", owner: "SHARIB", status: "INPUT", returnCode: null };
-  const submit = async (server, jcl, tags) => await recordSubmitted(job, jcl, server.source, tags);
-  const finish = async (server, returnCode) => await recordStatus({ ...job, status: "OUTPUT", returnCode }, server.source);
+  const job = { id: "ABC-JOB00016", jobId: "JOB00016", name: "ABC", owner: "SHARIB", status: "INPUT", returnCode: null, environmentId: DEFAULT_SCOPE.environmentId };
+  const submit = (server, jcl, scope = DEFAULT_SCOPE) => recordSubmitted(job, jcl, server.source, scope);
+  const finish = (server, returnCode) => recordStatus({ ...job, status: "OUTPUT", returnCode }, server.source);
   const summary = (rows) => rows.map(({ status, returnCode, idReused }) => [status, returnCode, idReused]);
 
   it("marks the older row, and keeps it marked if the newer one is deleted", async () => {
@@ -419,11 +420,11 @@ describe("reused job IDs", () => {
     await finish(server, "CC 0000");
     const [newer, older] = await list(server);
     expect(summary([newer, older])).toEqual([["OUTPUT", "CC 0000", false], ["OUTPUT", "CC 0008", true]]);
-    expect(await getSubmittedJcl(job.id, server.source, "env_default")).toBe("//ABC JOB 2");
+    expect(await getSubmittedJcl(job.id, server.source, DEFAULT_SCOPE)).toBe("//ABC JOB 2");
 
     await server.api.delete(`/api/history/${newer.historyId}`).expect(204);
     expect((await server.api.get(`/api/history/${older.historyId}`).expect(200)).body.idReused).toBe(true);
-    expect(await getSubmittedJcl(job.id, server.source, "env_default")).toBeNull();
+    expect(await getSubmittedJcl(job.id, server.source, DEFAULT_SCOPE)).toBeNull();
   });
 
   it("never gives an unfinished older row the newer job's result", async () => {
@@ -442,7 +443,7 @@ describe("reused job IDs", () => {
   it("leaves the same ID in another environment or on the other server alone", async () => {
     const [server, other] = [await startServer(), await startServer()];
     await submit(server, "//ABC JOB 1");
-    await submit(server, "//ABC JOB 2", { environmentId: "env_reuse" });
+    await submit(server, "//ABC JOB 2", { ...DEFAULT_SCOPE, environmentId: "env_reuse" });
     await submit(other, "//ABC JOB 3");
     expect(summary(await list(server))).toEqual([["INPUT", null, false]]);
   });

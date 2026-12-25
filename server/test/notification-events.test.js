@@ -78,7 +78,7 @@ describe("createNotifier", () => {
       },
       webhook: webhook ?? (async (url, ev, options) => (calls.webhook.push({ url, ev, options }), { status: "delivered", attempts: 1, lastError: null })),
       email: email ?? (async (to, ev, options) => (calls.email.push({ to, ev, options }), { status: "delivered", attempts: 1, lastError: null })),
-      record: record ?? ((id, result) => calls.record.push([id, result])),
+      record: record ?? ((orgId, id, result) => calls.record.push([orgId, id, result])),
     });
     return { notify, calls };
   }
@@ -91,8 +91,8 @@ describe("createNotifier", () => {
     expect(calls.webhook).toEqual([{ url: "https://hooks.example.com/x", ev, options: { targetId: "nt_1" } }]);
     expect(calls.email).toEqual([{ to: "a@example.com", ev, options: { targetId: "nt_2" } }]);
     expect(calls.record).toEqual([
-      ["nt_1", { status: "delivered", attempts: 1, lastError: null }],
-      ["nt_2", { status: "delivered", attempts: 1, lastError: null }],
+      ["org_x", "nt_1", { status: "delivered", attempts: 1, lastError: null }],
+      ["org_x", "nt_2", { status: "delivered", attempts: 1, lastError: null }],
     ]);
   });
 
@@ -152,7 +152,7 @@ describe("createNotifier", () => {
     });
     vi.spyOn(console, "error").mockImplementation(() => {});
     const done = notify("org_x", event());
-    await vi.waitFor(() => expect(record).toHaveBeenCalledWith("fine", expect.anything()));
+    await vi.waitFor(() => expect(record).toHaveBeenCalledWith("org_x", "fine", expect.anything()));
     expect(sent).toEqual(["slow", "broken", "fine"]);
     release({});
     await done;
@@ -175,7 +175,7 @@ describe("createNotifier", () => {
 });
 
 describe("a job finishing (lib/db.js onJobFinished)", () => {
-  const job = (name, overrides) => ({ id: `${name}-JOB1`, jobId: "JOB1", name, owner: "Z1", status: "INPUT", returnCode: null, ...overrides });
+  const job = (name, overrides) => ({ id: `${name}-JOB1`, jobId: "JOB1", name, owner: "Z1", status: "INPUT", returnCode: null, environmentId: DEFAULT_ENVIRONMENT_ID, ...overrides });
 
   function listen() {
     const seen = [];
@@ -325,7 +325,7 @@ describe("a chain ending (jobChains.js onFinished)", () => {
     });
     const started = await chains.create({ owner: "MELINA", steps: steps("HELD", "NEXT"), ...SCOPE });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    await chains.cancel(started.id, SCOPE.environmentId);
+    await chains.cancel(started.id, SCOPE);
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(onFinished).not.toHaveBeenCalled();
   });
@@ -334,7 +334,7 @@ describe("a chain ending (jobChains.js onFinished)", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const chains = runner({}, () => { throw new Error("listener bug"); });
     const started = await chains.create({ owner: "MELINA", steps: steps("BUILD"), ...SCOPE });
-    await vi.waitFor(async () => expect((await chains.get(started.id, SCOPE.environmentId)).status).toBe("succeeded"));
+    await vi.waitFor(async () => expect((await chains.get(started.id, SCOPE)).status).toBe("succeeded"));
     expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/finish listener failed: listener bug/));
   });
 });
@@ -372,6 +372,6 @@ describe("a schedule that can't submit (scheduler.js onFailed)", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const s = scheduler(async () => { throw new Error("nope"); }, () => { throw new Error("listener bug"); });
     const created = await s.create(oneOff());
-    await vi.waitFor(async () => expect((await s.get(created.id, SCOPE.environmentId)).lastError).toBe("nope"), { timeout: 2000 });
+    await vi.waitFor(async () => expect((await s.get(created.id, SCOPE)).lastError).toBe("nope"), { timeout: 2000 });
   });
 });

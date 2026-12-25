@@ -14,7 +14,7 @@ import { JOB_STATEMENT_ERROR, jobNameOf } from "./lib/jcl.js";
 import { createJobWatcher } from "./lib/job-watcher.js";
 import { createChainRunner } from "./lib/jobChains.js";
 import { handleError } from "./lib/error-handler.js";
-import { createEnvironmentScope } from "./lib/environment-scope.js";
+import { createEnvironmentScope, scopeOf } from "./lib/environment-scope.js";
 import { createEnvironmentStore, ensureDefaultEnvironment, startHealthChecks } from "./lib/environments.js";
 import { createEnvironmentStreams, POLL_MS } from "./lib/job-stream.js";
 import { EXPLAIN_DD_NAMES } from "./lib/explain.js";
@@ -373,7 +373,7 @@ app.use(
       const session = await buildSession(environmentId);
       const found = await findJob(session, req.params.id).catch(asHttpError);
       const job = toApiJob(found, environmentId);
-      const jcl = await getSubmittedJcl(job.id, HISTORY_SOURCE, environmentId);
+      const jcl = await getSubmittedJcl(job.id, HISTORY_SOURCE, scopeOf(req));
       if (job.status !== "OUTPUT") return { job, files: [], jcl };
 
       const spool = await GetJobs.getSpoolFiles(session, found.jobname, found.jobid).catch(asHttpError);

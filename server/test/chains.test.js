@@ -6,6 +6,7 @@ import { advanceClock } from "./fixtures/clock.js";
 import { createChainRunner, passed } from "../lib/jobChains.js";
 import { createChainRouter } from "../routes/chain-routes.js";
 import { defaultEnvironment } from "../lib/environment-scope.js";
+import { DEFAULT_SCOPE } from "./fixtures/scope.js";
 
 // Covers /api/chains (docs/api.md §Job chains) and the chain state machine:
 // step transitions, the CC 0004 threshold, cancel, the 30-minute step timeout,
@@ -31,9 +32,9 @@ async function startServer({ source = `test-${(sourceCounter += 1)}`, username }
     jobNumber += 1;
     const jobId = `JOB${String(jobNumber).padStart(5, "0")}`;
     const name = /^\/\/(\S+)/.exec(text)[1];
-    const job = { id: `${name}-${jobId}`, jobId, name, owner: "MOCK", status: "INPUT", returnCode: null };
+    const job = { id: `${name}-${jobId}`, jobId, name, owner: "MOCK", status: "INPUT", returnCode: null, environmentId: DEFAULT_SCOPE.environmentId };
     jobs.set(job.id, job);
-    await recordSubmitted(job, text, source, { chainId, chainStep });
+    await recordSubmitted(job, text, source, { chainId, chainStep, ...DEFAULT_SCOPE });
     setTimeout(() => (job.status = "ACTIVE"), RUN_MS / 2);
     if (result !== "HELD") {
       setTimeout(async () => {
@@ -143,7 +144,7 @@ describe("POST /api/chains", () => {
     const res = await server.api.post("/api/chains").send(body).expect(400);
     expect(res.body.error).toMatch(message);
     expect(server.submit).not.toHaveBeenCalled();
-    expect(await server.chains.list("env_default")).toEqual([]);
+    expect(await server.chains.list(DEFAULT_SCOPE)).toEqual([]);
   });
 
   it("rejects a non-JSON body with 415", async () => {

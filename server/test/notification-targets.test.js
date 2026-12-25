@@ -239,12 +239,12 @@ describe("GET /api/notifications", () => {
   });
 
   it("shows a failed delivery to the admins who can see the target (NFR-05)", async () => {
-    await recordDelivery(made.orgHook, { status: "failed", attempts: 4, lastError: "HTTP 500" });
+    await recordDelivery(DEFAULT_ORG_ID, made.orgHook, { status: "failed", attempts: 4, lastError: "HTTP 500" });
     const [orgHook] = (await admin2.get("/api/notifications").expect(200)).body;
     expect(orgHook.lastDelivery).toEqual({ status: "failed", attempts: 4, error: "HTTP 500", at: expect.any(String) });
 
     // A later success replaces it and clears the error.
-    await recordDelivery(made.orgHook, { status: "delivered", attempts: 1, lastError: "stale" });
+    await recordDelivery(DEFAULT_ORG_ID, made.orgHook, { status: "delivered", attempts: 1, lastError: "stale" });
     const [after] = (await admin2.get("/api/notifications").expect(200)).body;
     expect(after.lastDelivery).toMatchObject({ status: "delivered", attempts: 1, error: null });
   });

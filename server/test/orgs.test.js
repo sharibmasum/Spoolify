@@ -31,6 +31,7 @@ import {
   startHealthChecks,
 } from "../lib/environments.js";
 import { createOrgRouter } from "../routes/org-routes.js";
+import { DEFAULT_SCOPE } from "./fixtures/scope.js";
 
 // SPOOL-38 (CC-04, FR-17/18): organizations and environments, the migration of
 // an existing install into the default organization, credentials at rest, and
@@ -276,7 +277,7 @@ describe("GET /api/orgs/:id/environments", () => {
 describe("orgId on rows", () => {
   // SPOOL-40: a row belongs to the environment it was created in and that
   // environment's organization, whatever the owner's active organization is.
-  it("comes from the environment the row was created in, or the default one", async () => {
+  it("comes from the environment the row was created in, and is never guessed", async () => {
     const { body: org } = await admin.post("/api/orgs").send({ name: "Row Org" }).expect(201);
     await saveUser("ROWUSER", bcrypt.hashSync(PASSWORD, 4));
     const jcl = "//ROWJOB JOB (ACCT)\n//S1 EXEC PGM=IEFBR14";
@@ -284,7 +285,7 @@ describe("orgId on rows", () => {
     const scope = { environmentId: "env_rowenv", orgId: org.id };
 
     await recordSubmitted({ ...job, owner: "ROWUSER" }, jcl, "orgs-test", scope);
-    await recordSubmitted({ ...job, owner: "NOUSER" }, jcl, "orgs-test");
+    await recordSubmitted({ ...job, owner: "NOUSER" }, jcl, "orgs-test", DEFAULT_SCOPE);
     const history = await db.all("SELECT owner, org_id, environment_id FROM job_history WHERE source = 'orgs-test' ORDER BY id");
     expect(history).toEqual([
       { owner: "ROWUSER", org_id: org.id, environment_id: "env_rowenv" },

@@ -6,8 +6,8 @@ import { advanceClock } from "./fixtures/clock.js";
 import { createScheduler } from "../lib/scheduler.js";
 import { createScheduleRouter } from "../routes/schedule-routes.js";
 import { defaultEnvironment } from "../lib/environment-scope.js";
+import { DEFAULT_SCOPE } from "./fixtures/scope.js";
 
-const DEFAULT_SCOPE = { environmentId: "env_default", orgId: "org_default" };
 
 // Covers /api/schedules (docs/api.md §Schedules) and the scheduler's state
 // machine: arming, firing, pause/resume, delete, lastError, and re-arming after
@@ -34,7 +34,7 @@ async function startServer({ source = `test-${(sourceCounter += 1)}`, username }
     const jobId = `JOB${String(jobNumber).padStart(5, "0")}`;
     const name = /^\/\/(\S+)/.exec(jcl)[1];
     const job = { id: `${name}-${jobId}`, jobId, name, owner: owner ?? "MOCK", status: "INPUT", returnCode: null };
-    await recordSubmitted(job, jcl, source, { scheduleId });
+    await recordSubmitted(job, jcl, source, { scheduleId, ...DEFAULT_SCOPE });
     return job;
   });
   const scheduler = createScheduler({ source, submit });
@@ -148,7 +148,7 @@ describe("POST /api/schedules", () => {
     const server = await startServer();
     const res = await create(server, body).expect(400);
     expect(res.body.error).toMatch(message);
-    expect(await server.scheduler.list("env_default")).toEqual([]);
+    expect(await server.scheduler.list(DEFAULT_SCOPE)).toEqual([]);
   });
 
   it("rejects a non-JSON body with 415", async () => {
@@ -326,7 +326,7 @@ describe("DELETE /api/schedules/:id", () => {
 
     await advanceTo("2026-12-01T12:05:00Z");
     expect(server.submit).toHaveBeenCalledTimes(1);
-    expect((await listHistory({}, server.source, "env_default")).map((job) => job.id)).toEqual(["NIGHTLY-JOB00001"]);
+    expect((await listHistory({}, server.source, DEFAULT_SCOPE)).map((job) => job.id)).toEqual(["NIGHTLY-JOB00001"]);
   });
 
   it("returns 404 for an unknown schedule", async () => {

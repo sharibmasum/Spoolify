@@ -13,7 +13,22 @@ import { MIGRATIONS, POSTGRES_MIGRATIONS } from "./migrations.js";
 //   close()
 // params is an object for @name placeholders, or an array for ? ones.
 
-const values = (params) => (params === undefined ? [] : [params]);
+// Splits SQL into its placeholders and the text Postgres wants, which numbers them.
+// names[i] says which value $i+1 is: a name, or a position for ?.
+function parse(sql) {
+  const names = [];
+  const text = sql.replace(/@(\w+)|\?/g, (placeholder, name) => {
+    if (name === undefined) names.push(names.length);
+    else if (!names.includes(name)) names.push(name);
+    return `$${name === undefined ? names.length : names.indexOf(name) + 1}`;
+  });
+  return { text, names };
+}
+
+// Both databases would quietly use null for a value that was forgotten.
+function checkParams(names, params) {
+  for (const name of names) if (params[name] === undefined) throw new Error(`Missing SQL parameter: ${name}`);
+}
 
 export function openSqlite(path) {
   const sqlite = new Sqlite(path);
@@ -26,14 +41,16 @@ export function openSqlite(path) {
   })();
 
   const statements = new Map();
-  function prepare(sql) {
-    if (!statements.has(sql)) statements.set(sql, sqlite.prepare(sql));
-    return statements.get(sql);
+  function execute(method, sql, params = []) {
+    if (!statements.has(sql)) statements.set(sql, { ...parse(sql), statement: sqlite.prepare(sql) });
+    const { names, statement } = statements.get(sql);
+    checkParams(names, params);
+    return names.length > 0 ? statement[method](params) : statement[method]();
   }
   const queries = {
-    all: async (sql, params) => prepare(sql).all(...values(params)),
-    get: async (sql, params) => prepare(sql).all(...values(params))[0] ?? null,
-    run: async (sql, params) => prepare(sql).run(...values(params)).changes,
+    all: async (sql, params) => execute("all", sql, params),
+    get: async (sql, params) => execute("all", sql, params)[0] ?? null,
+    run: async (sql, params) => execute("run", sql, params).changes,
   };
 
   // There is one connection, so while a transaction is open everything else waits.
@@ -70,18 +87,6 @@ export function openSqlite(path) {
   };
 }
 
-// Postgres numbers its placeholders. Turns @name and ? into $1, $2, ... and returns
-// { text, names }, where names says which value each number is.
-function toPostgres(sql) {
-  const names = [];
-  const text = sql.replace(/@(\w+)|\?/g, (placeholder, name) => {
-    if (name === undefined) names.push(names.length);
-    else if (!names.includes(name)) names.push(name);
-    return `$${name === undefined ? names.length : names.indexOf(name) + 1}`;
-  });
-  return { text, names };
-}
-
 // Postgres text can't hold a NUL character, and one in a job's JCL must not lose the
 // job's history, so it is stored as the "unreadable character" sign.
 const storable = (value) => (typeof value === "string" ? value.replaceAll("\0", "\uFFFD") : value);
@@ -105,14 +110,10 @@ export async function openPostgres(url) {
   const statements = new Map();
   function queriesOn(client) {
     async function query(sql, params = []) {
-      if (!statements.has(sql)) statements.set(sql, toPostgres(sql));
+      if (!statements.has(sql)) statements.set(sql, parse(sql));
       const { text, names } = statements.get(sql);
-      const bound = names.map((name) => {
-        // pg would quietly send null.
-        if (params[name] === undefined) throw new Error(`Missing SQL parameter: ${name}`);
-        return storable(params[name]);
-      });
-      return client.query(text, bound);
+      checkParams(names, params);
+      return client.query(text, names.map((name) => storable(params[name])));
     }
     return {
       all: async (sql, params) => (await query(sql, params)).rows,

@@ -20,7 +20,7 @@ import {
 // Every schedule belongs to one environment (SPOOL-40) and always submits there:
 // a fire passes the schedule row's own environment_id to submit, never the
 // environment of whoever is looking at it. The API sees only one environment's
-// schedules at a time.
+// schedules at a time: scope below is its { environmentId, orgId }.
 
 export const TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -33,6 +33,8 @@ export class ScheduleError extends Error {
     this.status = status;
   }
 }
+
+const scopeOfRow = (row) => ({ orgId: row.org_id, environmentId: row.environment_id });
 
 function toApiSchedule(row) {
   return {
@@ -72,8 +74,9 @@ export function createScheduler({ source, submit, onFailed }) {
   const armed = new Map(); // schedule id -> { stop() }
 
   async function fire(row, task) {
+    const scope = scopeOfRow(row);
     // It may have been paused or deleted at the moment it was being armed.
-    if (!(await getSchedule(row.id, source))?.enabled) return;
+    if (!(await getSchedule(row.id, source, scope))?.enabled) return;
 
     const firedAt = new Date().toISOString();
     const done = { last_run_at: firedAt };
@@ -100,8 +103,8 @@ export function createScheduler({ source, submit, onFailed }) {
     }
 
     if (row.run_at) armed.delete(row.id);
-    // The schedule may have been deleted while the submit was in flight.
-    if (await getSchedule(row.id, source)) await updateSchedule(row.id, done);
+    // Changes nothing if the schedule was deleted while the submit was in flight.
+    await updateSchedule(row.id, done, scope);
   }
 
   // A timer can't handle a rejection, and an unhandled one would stop the server.
@@ -128,7 +131,7 @@ export function createScheduler({ source, submit, onFailed }) {
   async function arm(row) {
     disarm(row.id);
     const nextRunAt = row.cron_expression ? armCron(row) : armOneOff(row);
-    await updateSchedule(row.id, { next_run_at: nextRunAt });
+    await updateSchedule(row.id, { next_run_at: nextRunAt }, scopeOfRow(row));
   }
 
   function disarm(id) {
@@ -137,9 +140,9 @@ export function createScheduler({ source, submit, onFailed }) {
   }
 
   // A schedule in another environment is not found, as if it didn't exist.
-  async function find(id, environmentId) {
-    const row = Number.isSafeInteger(id) ? await getSchedule(id, source) : null;
-    if (!row || row.environment_id !== environmentId) throw new ScheduleError(404, "Schedule not found");
+  async function find(id, scope) {
+    const row = Number.isSafeInteger(id) ? await getSchedule(id, source, scope) : null;
+    if (!row) throw new ScheduleError(404, "Schedule not found");
     return row;
   }
 
@@ -155,36 +158,36 @@ export function createScheduler({ source, submit, onFailed }) {
     async create(input) {
       const row = await insertSchedule(input, source);
       await arm(row);
-      return toApiSchedule(await getSchedule(row.id, source));
+      return toApiSchedule(await getSchedule(row.id, source, scopeOfRow(row)));
     },
 
-    async list(environmentId) {
-      return (await listSchedules(source, environmentId)).map(toApiSchedule);
+    async list(scope) {
+      return (await listSchedules(source, scope)).map(toApiSchedule);
     },
 
-    async get(id, environmentId) {
-      return toApiSchedule(await find(id, environmentId));
+    async get(id, scope) {
+      return toApiSchedule(await find(id, scope));
     },
 
-    async setEnabled(id, enabled, environmentId) {
-      const row = await find(id, environmentId);
+    async setEnabled(id, enabled, scope) {
+      const row = await find(id, scope);
       if (enabled && row.run_at && Date.parse(row.run_at) <= Date.now()) {
         throw new ScheduleError(409, "This one-off schedule's runAt has passed; create a new schedule instead");
       }
       if (enabled) {
-        await updateSchedule(id, { enabled: 1 });
+        await updateSchedule(id, { enabled: 1 }, scope);
         await arm({ ...row, enabled: 1 });
       } else {
         disarm(id);
-        await updateSchedule(id, { enabled: 0, next_run_at: null });
+        await updateSchedule(id, { enabled: 0, next_run_at: null }, scope);
       }
-      return toApiSchedule(await getSchedule(id, source));
+      return toApiSchedule(await getSchedule(id, source, scope));
     },
 
-    async remove(id, environmentId) {
-      await find(id, environmentId);
+    async remove(id, scope) {
+      await find(id, scope);
       disarm(id);
-      await deleteSchedule(id, source);
+      await deleteSchedule(id, source, scope);
     },
   };
 }

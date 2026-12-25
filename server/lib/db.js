@@ -42,9 +42,18 @@ const safely = (label, fn) => async (...args) => {
 // Every row belongs to the environment it ran in and that environment's
 // organization (SPOOL-40). The servers resolve both from the environment the
 // request or schedule named (lib/environment-scope.js), never from a client's
-// orgId (NFR-03). Callers that pass neither get the default environment, as
-// every row did before environments existed.
-const DEFAULT_SCOPE = { environmentId: DEFAULT_ENVIRONMENT_ID, orgId: DEFAULT_ORG_ID };
+// orgId (NFR-03).
+//
+// So every function below on jobs, schedules or chains takes that scope, and its query
+// only touches rows of that organization and environment (SPOOL-57, FR-28). Without one
+// it throws: a caller that forgets the organization gets an error, never another
+// organization's rows. The few that work across organizations, for the server's own
+// background work, say so.
+function scoped({ orgId, environmentId } = {}) {
+  if (!orgId || !environmentId) throw new Error("This query needs the organization and environment it is for");
+  return { orgId, environmentId };
+}
+const IN_SCOPE = "org_id = @orgId AND environment_id = @environmentId";
 
 const now = () => new Date().toISOString();
 
@@ -103,11 +112,11 @@ export const recordSubmitted = safely(
     const timestamp = now();
     const row = {
       id, jobId, name, owner, status, returnCode, jcl, source, now: timestamp,
-      scheduleId, chainId, chainStep, callback, ...DEFAULT_SCOPE, ...scope,
+      scheduleId, chainId, chainStep, callback, ...scoped(scope),
     };
     await db.transaction(async (tx) => {
       await tx.run(
-        "UPDATE job_history SET id_reused = 1 WHERE api_id = @id AND source = @source AND environment_id = @environmentId",
+        `UPDATE job_history SET id_reused = 1 WHERE api_id = @id AND source = @source AND ${IN_SCOPE}`,
         row
       );
       await tx.run(
@@ -126,11 +135,13 @@ export const recordSubmitted = safely(
 
 // Brings history up to date with jobs the server has just seen. Jobs with no
 // unfinished history row (finished, or never submitted through Spoolify) are skipped.
-// Each job's environmentId limits the update to rows from that environment.
+// Each job's environmentId limits the update to rows from that environment, which belongs
+// to one organization.
 export const recordStatus = safely("update", async (jobOrJobs, source) => {
   // Copied first: the mock changes its job objects while the server is waiting here.
   const seen = [jobOrJobs].flat().map((job) => ({ ...job }));
   if (seen.length === 0) return;
+  if (!seen.every((job) => job.environmentId)) throw new Error("a job has no environmentId");
   const timestamp = now();
   // Most jobs in a list finished long ago, so one query finds the few that need saving.
   const open = await db.all(
@@ -165,7 +176,7 @@ export const recordStatus = safely("update", async (jobOrJobs, source) => {
         id: job.id,
         status: job.status,
         returnCode: job.returnCode ?? null,
-        environmentId: job.environmentId ?? DEFAULT_ENVIRONMENT_ID,
+        environmentId: job.environmentId,
         source,
         now: timestamp,
       }
@@ -177,7 +188,7 @@ export const recordStatus = safely("update", async (jobOrJobs, source) => {
 });
 
 // Jobs submitted since the given ISO time that haven't been seen to finish, for
-// job-watcher.js. A row with no environment has no mainframe to ask.
+// job-watcher.js, in every organization. A row with no environment has no mainframe to ask.
 export function listUnfinishedJobs(source, since) {
   return db.all(
     `SELECT id, api_id, environment_id FROM job_history
@@ -188,7 +199,7 @@ export function listUnfinishedJobs(source, since) {
 }
 
 // Finished jobs whose callback hasn't been sent (SPOOL-53): { id, job, callback },
-// where job is the shared API job shape and callback is still encrypted.
+// in every organization, where job is the shared API job shape and callback is still encrypted.
 export async function listDueCallbacks(source) {
   const rows = await db.all(
     `SELECT * FROM job_history
@@ -237,11 +248,11 @@ function toHistoryJob(row, { withJcl = false } = {}) {
 
 // filters: owner (exact), name (substring), status (exact), from (inclusive),
 // to (exclusive), all already normalized by the caller. archived: true lists only
-// archived rows; otherwise only current ones. Only rows from environmentId.
-export async function listHistory(filters, source, environmentId) {
+// archived rows; otherwise only current ones.
+export async function listHistory(filters, source, scope) {
   const where = [
     "source = @source",
-    "environment_id = @environmentId",
+    IN_SCOPE,
     filters.archived ? "archived_at IS NOT NULL" : "archived_at IS NULL",
   ];
   if (filters.owner !== undefined) where.push("owner = @owner");
@@ -251,7 +262,7 @@ export async function listHistory(filters, source, environmentId) {
   if (filters.from !== undefined) where.push("submitted_at >= @from");
   if (filters.to !== undefined) where.push("submitted_at < @to");
 
-  const params = { source, environmentId };
+  const params = { source, ...scoped(scope) };
   for (const key of ["owner", "name", "status", "from", "to"]) {
     if (filters[key] !== undefined) params[key] = filters[key];
   }
@@ -262,35 +273,40 @@ export async function listHistory(filters, source, environmentId) {
   return rows.map((row) => toHistoryJob(row));
 }
 
-export async function getHistory(id, source, environmentId) {
-  const row = await db.get("SELECT * FROM job_history WHERE id = ? AND source = ? AND environment_id = ?", [
-    id, source, environmentId,
-  ]);
+export async function getHistory(id, source, scope) {
+  const row = await db.get(`SELECT * FROM job_history WHERE id = @id AND source = @source AND ${IN_SCOPE}`, {
+    id,
+    source,
+    ...scoped(scope),
+  });
   return row ? toHistoryJob(row, { withJcl: true }) : null;
 }
 
-export async function deleteHistory(id, source, environmentId) {
-  const deleted = await db.run("DELETE FROM job_history WHERE id = ? AND source = ? AND environment_id = ?", [
-    id, source, environmentId,
-  ]);
+export async function deleteHistory(id, source, scope) {
+  const deleted = await db.run(`DELETE FROM job_history WHERE id = @id AND source = @source AND ${IN_SCOPE}`, {
+    id,
+    source,
+    ...scoped(scope),
+  });
   return deleted > 0;
 }
 
 // The JCL a job was submitted with, from its history row in this environment, or
 // null if Spoolify didn't submit it. Used by "Suggest a fix" (RA-05), which needs
 // the JCL as written, not JES's numbered JESJCL copy.
-export async function getSubmittedJcl(apiId, source, environmentId) {
+export async function getSubmittedJcl(apiId, source, scope) {
   const row = await db.get(
-    "SELECT jcl FROM job_history WHERE api_id = ? AND source = ? AND environment_id = ? AND id_reused = 0",
-    [apiId, source, environmentId]
+    `SELECT jcl FROM job_history WHERE api_id = @apiId AND source = @source AND ${IN_SCOPE} AND id_reused = 0`,
+    { apiId, source, ...scoped(scope) }
   );
   return row?.jcl ?? null;
 }
 
-export async function listHistoryForSchedule(scheduleId, source) {
+export async function listHistoryForSchedule(scheduleId, source, scope) {
   const rows = await db.all(
-    "SELECT * FROM job_history WHERE schedule_id = ? AND source = ? ORDER BY submitted_at DESC, id DESC",
-    [scheduleId, source]
+    `SELECT * FROM job_history WHERE schedule_id = @scheduleId AND source = @source AND ${IN_SCOPE}
+     ORDER BY submitted_at DESC, id DESC`,
+    { scheduleId, source, ...scoped(scope) }
   );
   return rows.map((row) => toHistoryJob(row));
 }
@@ -307,49 +323,65 @@ async function updateColumns(on, table, allowed, fields, where, params) {
 
 // ---- Schedules (SPOOL-6). Rows are returned as stored; scheduler.js shapes them for the API.
 
-export function insertSchedule({ owner = null, name, jcl, cron = null, runAt = null, ...scope }, source) {
+export async function insertSchedule({ owner = null, name, jcl, cron = null, runAt = null, ...scope }, source) {
   return db.get(
     `INSERT INTO schedules (source, owner, name, jcl, cron_expression, run_at, enabled, created_at, environment_id, org_id)
      VALUES (@source, @owner, @name, @jcl, @cron, @runAt, 1, @now, @environmentId, @orgId)
      RETURNING *`,
-    { source, owner, name, jcl, cron, runAt, now: now(), ...DEFAULT_SCOPE, ...scope }
+    { source, owner, name, jcl, cron, runAt, now: now(), ...scoped(scope) }
   );
 }
 
-export function getSchedule(id, source) {
-  return db.get("SELECT * FROM schedules WHERE id = ? AND source = ?", [id, source]);
+export async function getSchedule(id, source, scope) {
+  return db.get(`SELECT * FROM schedules WHERE id = @id AND source = @source AND ${IN_SCOPE}`, {
+    id,
+    source,
+    ...scoped(scope),
+  });
 }
 
-export function listSchedules(source, environmentId) {
-  return db.all("SELECT * FROM schedules WHERE source = ? AND environment_id = ? ORDER BY id", [source, environmentId]);
+export async function listSchedules(source, scope) {
+  return db.all(`SELECT * FROM schedules WHERE source = @source AND ${IN_SCOPE} ORDER BY id`, {
+    source,
+    ...scoped(scope),
+  });
 }
 
+// Every organization's, for the scheduler to arm at startup. A row with no environment
+// (migration 8) has nowhere to run.
 export function listEnabledSchedules(source) {
-  return db.all("SELECT * FROM schedules WHERE source = ? AND enabled = 1 ORDER BY id", [source]);
+  return db.all(
+    "SELECT * FROM schedules WHERE source = ? AND enabled = 1 AND environment_id IS NOT NULL ORDER BY id",
+    [source]
+  );
 }
 
 const SCHEDULE_COLUMNS = new Set(["enabled", "next_run_at", "last_run_at", "last_job_id", "last_error"]);
 
-// Writes only the given columns, e.g. updateSchedule(3, { enabled: 0, next_run_at: null }).
-export function updateSchedule(id, fields) {
-  return updateColumns(db, "schedules", SCHEDULE_COLUMNS, fields, "id = @id", { id });
+// Writes only the given columns, e.g. updateSchedule(3, { enabled: 0, next_run_at: null }, scope).
+export async function updateSchedule(id, fields, scope) {
+  await updateColumns(db, "schedules", SCHEDULE_COLUMNS, fields, `id = @id AND ${IN_SCOPE}`, { id, ...scoped(scope) });
 }
 
-export async function deleteSchedule(id, source) {
-  return (await db.run("DELETE FROM schedules WHERE id = ? AND source = ?", [id, source])) > 0;
+export async function deleteSchedule(id, source, scope) {
+  const deleted = await db.run(`DELETE FROM schedules WHERE id = @id AND source = @source AND ${IN_SCOPE}`, {
+    id,
+    source,
+    ...scoped(scope),
+  });
+  return deleted > 0;
 }
 
 // ---- Job chains (SPOOL-8). Rows are returned as stored; jobChains.js shapes them for the API.
 
-const listChainSteps = (chainId) => db.all("SELECT * FROM chain_steps WHERE chain_id = ? ORDER BY step", [chainId]);
-
 // steps: [{ name, jcl }] in run order. The first one starts at once.
-export function insertChain({ id, owner = null, steps, ...scope }, source) {
+export async function insertChain({ id, owner = null, steps, ...scope }, source) {
+  const row = { id, source, owner, now: now(), ...scoped(scope) };
   return db.transaction(async (tx) => {
     await tx.run(
       `INSERT INTO chains (id, source, owner, status, created_at, environment_id, org_id)
        VALUES (@id, @source, @owner, 'running', @now, @environmentId, @orgId)`,
-      { id, source, owner, now: now(), ...DEFAULT_SCOPE, ...scope }
+      row
     );
     for (const [step, { name, jcl }] of steps.entries()) {
       await tx.run(
@@ -361,52 +393,62 @@ export function insertChain({ id, owner = null, steps, ...scope }, source) {
 }
 
 // Returns the chain row with its step rows in order, or null.
-export async function getChain(id, source) {
-  const chain = await db.get("SELECT * FROM chains WHERE id = ? AND source = ?", [id, source]);
-  return chain ? { ...chain, steps: await listChainSteps(id) } : null;
+export async function getChain(id, source, scope) {
+  const chain = await db.get(`SELECT * FROM chains WHERE id = @id AND source = @source AND ${IN_SCOPE}`, {
+    id,
+    source,
+    ...scoped(scope),
+  });
+  if (!chain) return null;
+  return { ...chain, steps: await db.all("SELECT * FROM chain_steps WHERE chain_id = ? ORDER BY step", [id]) };
 }
 
-export async function listChains(source, environmentId) {
-  const scoped = "source = @source AND environment_id = @environmentId";
-  const params = { source, environmentId };
-  const chains = await db.all(`SELECT * FROM chains WHERE ${scoped} ORDER BY created_at DESC, rowid DESC`, params);
+export async function listChains(source, scope) {
+  const where = `source = @source AND ${IN_SCOPE}`;
+  const params = { source, ...scoped(scope) };
+  const chains = await db.all(`SELECT * FROM chains WHERE ${where} ORDER BY created_at DESC, rowid DESC`, params);
   const steps = await db.all(
-    `SELECT * FROM chain_steps WHERE chain_id IN (SELECT id FROM chains WHERE ${scoped}) ORDER BY step`,
+    `SELECT * FROM chain_steps WHERE chain_id IN (SELECT id FROM chains WHERE ${where}) ORDER BY step`,
     params
   );
   return chains.map((chain) => ({ ...chain, steps: steps.filter((step) => step.chain_id === chain.id) }));
 }
 
-export async function listRunningChainIds(source) {
-  const rows = await db.all("SELECT id FROM chains WHERE source = ? AND status = 'running'", [source]);
-  return rows.map((row) => row.id);
+// Every organization's, for the chain runner to clean up at startup.
+export function listRunningChains(source) {
+  return db.all(
+    "SELECT * FROM chains WHERE source = ? AND status = 'running' AND environment_id IS NOT NULL",
+    [source]
+  );
 }
 
 const CHAIN_COLUMNS = new Set(["status", "error", "finished_at"]);
 const CHAIN_STEP_COLUMNS = new Set(["state", "job_api_id", "job_id", "job_status", "return_code", "error"]);
 
+// Steps have no organization of their own, only their chain's.
+const CHAIN_IN_SCOPE = `SELECT id FROM chains WHERE id = @id AND ${IN_SCOPE}`;
+
 // Ends a chain: sets its final status, and marks every step that never got to
 // run as skipped, so it reads as "will never run" rather than "not yet".
-export function finishChain(id, status, error = null) {
+export async function finishChain(id, status, error, scope) {
+  const params = { id, ...scoped(scope) };
   return db.transaction(async (tx) => {
-    await updateColumns(tx, "chains", CHAIN_COLUMNS, { status, error, finished_at: now() }, "id = @id", { id });
-    await tx.run("UPDATE chain_steps SET state = 'skipped' WHERE chain_id = ? AND state = 'pending'", [id]);
+    await updateColumns(tx, "chains", CHAIN_COLUMNS, { status, error, finished_at: now() }, `id = @id AND ${IN_SCOPE}`, params);
+    await tx.run(`UPDATE chain_steps SET state = 'skipped' WHERE chain_id IN (${CHAIN_IN_SCOPE}) AND state = 'pending'`, params);
   });
 }
 
-// Writes only the given columns, e.g. updateChainStep(id, 1, { state: "running" }).
-export function updateChainStep(chainId, step, fields) {
-  return updateColumns(db, "chain_steps", CHAIN_STEP_COLUMNS, fields, "chain_id = @chainId AND step = @step", {
-    chainId,
-    step,
-  });
+// Writes only the given columns, e.g. updateChainStep(id, 1, { state: "running" }, scope).
+export async function updateChainStep(id, step, fields, scope) {
+  const where = `chain_id IN (${CHAIN_IN_SCOPE}) AND step = @step`;
+  await updateColumns(db, "chain_steps", CHAIN_STEP_COLUMNS, fields, where, { id, step, ...scoped(scope) });
 }
 
-export async function listHistoryForChain(chainId, source) {
-  const rows = await db.all("SELECT * FROM job_history WHERE chain_id = ? AND source = ? ORDER BY chain_step, id", [
-    chainId,
-    source,
-  ]);
+export async function listHistoryForChain(chainId, source, scope) {
+  const rows = await db.all(
+    `SELECT * FROM job_history WHERE chain_id = @chainId AND source = @source AND ${IN_SCOPE} ORDER BY chain_step, id`,
+    { chainId, source, ...scoped(scope) }
+  );
   return rows.map((row) => toHistoryJob(row));
 }
 
@@ -570,12 +612,12 @@ export async function listNotificationTargetsForEvent(orgId, eventType) {
 }
 
 // Saves a delivery result from sendWebhook/sendEmail: { status, attempts, lastError }.
-export function recordNotificationDelivery(id, { status, attempts, lastError = null }) {
+export function recordNotificationDelivery(orgId, id, { status, attempts, lastError = null }) {
   return db.get(
     `UPDATE notification_targets
      SET last_status = ?, last_attempts = ?, last_error = ?, last_delivery_at = ?
-     WHERE id = ? RETURNING *`,
-    [status, attempts, status === "failed" ? lastError : null, now(), id]
+     WHERE id = ? AND org_id = ? RETURNING *`,
+    [status, attempts, status === "failed" ? lastError : null, now(), id, orgId]
   );
 }
 

@@ -1,6 +1,7 @@
 import express from "express";
 import request from "supertest";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_SCOPE } from "./fixtures/scope.js";
 
 // Covers the history retention policy (docs/api.md §Retention policy, SPOOL-34):
 // rows past HISTORY_MAX_ROWS or HISTORY_MAX_AGE_DAYS are archived, never
@@ -40,8 +41,8 @@ async function startServer(env = {}, source = `retention-${(sourceCounter += 1)}
   const submit = async (name = `JOB${jobNumber + 1}`) => {
     jobNumber += 1;
     const jobId = `JOB${String(jobNumber).padStart(5, "0")}`;
-    const job = { id: `${name}-${jobId}`, jobId, name, owner: "SHARIB", status: "INPUT", returnCode: null };
-    await dbModule.recordSubmitted(job, `//${name} JOB (ACCT)\n//S1 EXEC PGM=IEFBR14`, source);
+    const job = { id: `${name}-${jobId}`, jobId, name, owner: "SHARIB", status: "INPUT", returnCode: null, environmentId: DEFAULT_SCOPE.environmentId };
+    await dbModule.recordSubmitted(job, `//${name} JOB (ACCT)\n//S1 EXEC PGM=IEFBR14`, source, DEFAULT_SCOPE);
     return job;
   };
   const countRows = async () => await countRowsIn(dbModule.db, source);

@@ -1,6 +1,6 @@
 import express from "express";
 import { deleteHistory, getHistory, listHistory } from "../lib/db.js";
-import { defaultEnvironment } from "../lib/environment-scope.js";
+import { defaultEnvironment, scopeOf } from "../lib/environment-scope.js";
 import { asyncHandler } from "../lib/error-handler.js";
 
 // GET /api/history uses the same filters as GET /api/jobs, plus a date range and
@@ -81,17 +81,17 @@ export function createHistoryRouter(source, { read = defaultEnvironment, write =
   router.get("/api/history", read, asyncHandler(async (req, res) => {
     const { filters, error } = parseHistoryFilters(req.query);
     if (error) return badRequest(res, error);
-    res.json(await listHistory(filters, source, req.environment.id));
+    res.json(await listHistory(filters, source, scopeOf(req)));
   }));
 
   router.get("/api/history/:id", read, asyncHandler(async (req, res) => {
-    const entry = HISTORY_ID.test(req.params.id) ? await getHistory(Number(req.params.id), source, req.environment.id) : null;
+    const entry = HISTORY_ID.test(req.params.id) ? await getHistory(Number(req.params.id), source, scopeOf(req)) : null;
     if (!entry) return notFound(res);
     res.json(entry);
   }));
 
   router.delete("/api/history/:id", write, asyncHandler(async (req, res) => {
-    if (!HISTORY_ID.test(req.params.id) || !(await deleteHistory(Number(req.params.id), source, req.environment.id))) {
+    if (!HISTORY_ID.test(req.params.id) || !(await deleteHistory(Number(req.params.id), source, scopeOf(req)))) {
       return notFound(res);
     }
     res.status(204).end();

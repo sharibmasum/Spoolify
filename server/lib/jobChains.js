@@ -5,7 +5,7 @@ import {
   insertChain,
   listChains,
   listHistoryForChain,
-  listRunningChainIds,
+  listRunningChains,
   updateChainStep,
 } from "./db.js";
 
@@ -18,7 +18,7 @@ import {
 //
 // Every chain belongs to one environment (SPOOL-40): each step is submitted to,
 // and followed in, the environment the chain was started in. The API sees only
-// one environment's chains at a time.
+// one environment's chains at a time: scope below is its { environmentId, orgId }.
 
 // Gives up on a step whose job has not reached OUTPUT in this long, so a job
 // held on the mainframe cannot keep a chain running forever.
@@ -91,9 +91,9 @@ const jobFields = (job) => ({
 export function createChainRunner({ source, submit, getJob, pollMs, onFinished }) {
   const running = new Map(); // chain id -> { ended }: true once canceled or finished
 
-  async function announce(chainId) {
+  async function announce(chainId, scope) {
     try {
-      const row = await getChain(chainId, source);
+      const row = await getChain(chainId, source, scope);
       if (row && onFinished) onFinished(toApiChain(row), row.org_id);
     } catch (err) {
       console.error(`Chain ${chainId} finish listener failed: ${err.message}`);
@@ -101,7 +101,7 @@ export function createChainRunner({ source, submit, getJob, pollMs, onFinished }
   }
 
   // Looks the job up until it reaches OUTPUT, keeping the step's status current.
-  async function waitForOutput(chainId, index, job, environmentId) {
+  async function waitForOutput(chainId, index, job, scope) {
     const deadline = Date.now() + STEP_TIMEOUT_MS;
     let lastError = null;
 
@@ -111,8 +111,8 @@ export function createChainRunner({ source, submit, getJob, pollMs, onFinished }
       }
       await wait(pollMs);
       try {
-        const latest = await getJob(job.id, environmentId);
-        if (latest.status !== job.status) await updateChainStep(chainId, index, jobFields(latest));
+        const latest = await getJob(job.id, scope.environmentId);
+        if (latest.status !== job.status) await updateChainStep(chainId, index, jobFields(latest), scope);
         job = latest;
         lastError = null;
       } catch (err) {
@@ -129,35 +129,35 @@ export function createChainRunner({ source, submit, getJob, pollMs, onFinished }
     const control = running.get(chainId);
     // A canceled chain already has its final status; only its steps still update.
     // ended is set before the save, so cancel can't change a chain that is finishing.
-    const stop = async (status, error) => {
+    const stop = async (status, error = null) => {
       if (control.ended) return;
       control.ended = true;
-      await finishChain(chainId, status, error);
-      await announce(chainId);
+      await finishChain(chainId, status, error, scope);
+      await announce(chainId, scope);
     };
     try {
       for (const [index, step] of steps.entries()) {
         if (control.ended) return;
-        await updateChainStep(chainId, index, { state: "running" });
+        await updateChainStep(chainId, index, { state: "running" }, scope);
         // Canceled during that save, so the step must not be submitted.
         if (control.ended) {
-          await updateChainStep(chainId, index, { state: "skipped" });
+          await updateChainStep(chainId, index, { state: "skipped" }, scope);
           return;
         }
 
         let job;
         try {
           job = await submit(step, { owner, chainId, chainStep: index, ...scope });
-          await updateChainStep(chainId, index, jobFields(job));
-          job = await waitForOutput(chainId, index, job, scope.environmentId);
+          await updateChainStep(chainId, index, jobFields(job), scope);
+          job = await waitForOutput(chainId, index, job, scope);
         } catch (err) {
-          await updateChainStep(chainId, index, { state: "failed", error: err.message });
+          await updateChainStep(chainId, index, { state: "failed", error: err.message }, scope);
           await stop("failed", `Step ${index + 1} failed: ${err.message}`);
           return;
         }
 
         const ok = passed(job.returnCode);
-        await updateChainStep(chainId, index, { ...jobFields(job), state: ok ? "succeeded" : "failed" });
+        await updateChainStep(chainId, index, { ...jobFields(job), state: ok ? "succeeded" : "failed" }, scope);
         if (!ok) {
           await stop("failed", `Step ${index + 1} ended with ${job.returnCode ?? "no return code"}`);
           return;
@@ -170,23 +170,25 @@ export function createChainRunner({ source, submit, getJob, pollMs, onFinished }
   }
 
   // A chain in another environment is not found, as if it didn't exist.
-  async function find(id, environmentId) {
-    const row = typeof id === "string" ? await getChain(id, source) : null;
-    if (!row || row.environment_id !== environmentId) throw new ChainError(404, "Chain not found");
+  async function find(id, scope) {
+    const row = typeof id === "string" ? await getChain(id, source, scope) : null;
+    if (!row) throw new ChainError(404, "Chain not found");
     return row;
   }
 
   return {
     async start() {
       // A chain this process has already started isn't one a restart interrupted.
-      const orphaned = (await listRunningChainIds(source)).filter((id) => !running.has(id));
-      for (const id of orphaned) {
-        for (const step of (await getChain(id, source)).steps) {
+      const orphaned = (await listRunningChains(source)).filter(({ id }) => !running.has(id));
+      for (const { id, org_id: orgId, environment_id: environmentId } of orphaned) {
+        const scope = { environmentId, orgId };
+        for (const step of (await getChain(id, source, scope)).steps) {
           if (step.state === "running") {
-            await updateChainStep(id, step.step, { state: "failed", error: "The server restarted before this step finished" });
+            const error = "The server restarted before this step finished";
+            await updateChainStep(id, step.step, { state: "failed", error }, scope);
           }
         }
-        await finishChain(id, "failed", "The server restarted while this chain was running");
+        await finishChain(id, "failed", "The server restarted while this chain was running", scope);
       }
       if (orphaned.length > 0) console.log(`Marked ${orphaned.length} interrupted chain(s) as failed`);
     },
@@ -194,49 +196,50 @@ export function createChainRunner({ source, submit, getJob, pollMs, onFinished }
     // steps are validated by the router: [{ name, jcl, ...server-specific fields }].
     // environmentId and orgId are the environment the request was scoped to.
     async create({ owner = null, steps, environmentId, orgId }) {
+      const scope = { environmentId, orgId };
       const id = randomUUID();
       running.set(id, { ended: false });
       try {
-        await insertChain({ id, owner, steps, environmentId, orgId }, source);
+        await insertChain({ id, owner, steps, ...scope }, source);
       } catch (err) {
         running.delete(id);
         throw err;
       }
-      const created = toApiChain(await getChain(id, source));
-      runChain(id, steps, owner, { environmentId, orgId })
+      const created = toApiChain(await getChain(id, source, scope));
+      runChain(id, steps, owner, scope)
         .catch(async (err) => {
           console.error(`Chain ${id} stopped unexpectedly: ${err.message}`);
-          if ((await getChain(id, source))?.status === "running") {
-            await finishChain(id, "failed", err.message);
-            await announce(id);
+          if ((await getChain(id, source, scope))?.status === "running") {
+            await finishChain(id, "failed", err.message, scope);
+            await announce(id, scope);
           }
         })
         .catch((err) => console.error(`Chain ${id} could not be marked as failed: ${err.message}`));
       return created;
     },
 
-    async list(environmentId) {
-      return (await listChains(source, environmentId)).map(toApiChain);
+    async list(scope) {
+      return (await listChains(source, scope)).map(toApiChain);
     },
 
-    async get(id, environmentId) {
-      return toApiChain(await find(id, environmentId));
+    async get(id, scope) {
+      return toApiChain(await find(id, scope));
     },
 
-    async history(id, environmentId) {
-      await find(id, environmentId);
-      return listHistoryForChain(id, source);
+    async history(id, scope) {
+      await find(id, scope);
+      return listHistoryForChain(id, source, scope);
     },
 
     // Stops the chain before its next submit. A job already submitted keeps
     // running, and its step still updates when it finishes.
-    async cancel(id, environmentId) {
-      const row = await find(id, environmentId);
+    async cancel(id, scope) {
+      const row = await find(id, scope);
       const control = running.get(id);
       if (row.status !== "running" || !control || control.ended) throw new ChainError(409, "Chain has already finished");
       control.ended = true;
-      await finishChain(id, "canceled");
-      return toApiChain(await getChain(id, source));
+      await finishChain(id, "canceled", null, scope);
+      return toApiChain(await getChain(id, source, scope));
     },
   };
 }

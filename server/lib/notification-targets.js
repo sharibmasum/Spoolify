@@ -94,7 +94,7 @@ export async function targetsForEvent(orgId, eventType) {
 
 // Saves what sendWebhook/sendEmail resolved to, so the result shows up on
 // GET /api/notifications as lastDelivery. Its lastError already has secrets removed.
-export async function recordDelivery(targetId, result) {
-  const row = await recordNotificationDelivery(targetId, result);
+export async function recordDelivery(orgId, targetId, result) {
+  const row = await recordNotificationDelivery(orgId, targetId, result);
   return row ? toApiTarget(row) : null;
 }

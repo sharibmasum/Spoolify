@@ -70,7 +70,7 @@ export function createNotifier({
         const send = target.kind === "email" ? email : webhook;
         const result = await send(target.target, event, { targetId: target.id, ...sendOptions });
         try {
-          await record(target.id, result);
+          await record(orgId, target.id, result);
         } catch (err) {
           console.error(`Notification ${event.type} to ${target.id}: result not saved (${err.message})`);
         }

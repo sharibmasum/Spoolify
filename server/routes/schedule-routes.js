@@ -1,6 +1,6 @@
 import express from "express";
 import { listHistoryForSchedule } from "../lib/db.js";
-import { defaultEnvironment } from "../lib/environment-scope.js";
+import { defaultEnvironment, scopeOf } from "../lib/environment-scope.js";
 import { asyncHandler } from "../lib/error-handler.js";
 import { JOB_STATEMENT_ERROR, jobNameOf } from "../lib/jcl.js";
 import { cronError, ScheduleError } from "../lib/scheduler.js";
@@ -72,21 +72,20 @@ export function createScheduleRouter(scheduler, source, { read = defaultEnvironm
     write,
     route(async (req, res) => {
       requireJson(req);
-      const { id: environmentId, orgId } = req.environment;
-      const schedule = await scheduler.create({ ...parseCreate(req.body), owner: req.username ?? null, environmentId, orgId });
+      const schedule = await scheduler.create({ ...parseCreate(req.body), owner: req.username ?? null, ...scopeOf(req) });
       res.status(201).location(`/api/schedules/${schedule.id}`).json(schedule);
     })
   );
 
   router.get("/api/schedules", read, route(async (req, res) => {
-    res.json(await scheduler.list(req.environment.id));
+    res.json(await scheduler.list(scopeOf(req)));
   }));
 
   router.get(
     "/api/schedules/:id",
     read,
     route(async (req, res) => {
-      res.json(await scheduler.get(parseId(req), req.environment.id));
+      res.json(await scheduler.get(parseId(req), scopeOf(req)));
     })
   );
 
@@ -95,8 +94,8 @@ export function createScheduleRouter(scheduler, source, { read = defaultEnvironm
     read,
     route(async (req, res) => {
       const id = parseId(req);
-      await scheduler.get(id, req.environment.id); // 404 for an unknown schedule
-      res.json(await listHistoryForSchedule(id, source));
+      await scheduler.get(id, scopeOf(req)); // 404 for an unknown schedule
+      res.json(await listHistoryForSchedule(id, source, scopeOf(req)));
     })
   );
 
@@ -110,7 +109,7 @@ export function createScheduleRouter(scheduler, source, { read = defaultEnvironm
       if (keys.length !== 1 || typeof req.body.enabled !== "boolean") {
         throw new ScheduleError(400, "Body must be { \"enabled\": true } or { \"enabled\": false }");
       }
-      res.json(await scheduler.setEnabled(id, req.body.enabled, req.environment.id));
+      res.json(await scheduler.setEnabled(id, req.body.enabled, scopeOf(req)));
     })
   );
 
@@ -118,7 +117,7 @@ export function createScheduleRouter(scheduler, source, { read = defaultEnvironm
     "/api/schedules/:id",
     write,
     route(async (req, res) => {
-      await scheduler.remove(parseId(req), req.environment.id);
+      await scheduler.remove(parseId(req), scopeOf(req));
       res.status(204).end();
     })
   );

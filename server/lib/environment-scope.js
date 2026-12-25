@@ -102,6 +102,10 @@ export function createEnvironmentScope({ store, currentUser }) {
   };
 }
 
+// The environment the request works in, as the functions in db.js, scheduler.js and
+// jobChains.js take it. Needs one of the middlewares above or below.
+export const scopeOf = (req) => ({ environmentId: req.environment.id, orgId: req.environment.orgId });
+
 // For routers mounted without a scope (unit tests): the default environment.
 export function defaultEnvironment(req, res, next) {
   req.environment = { id: DEFAULT_ENVIRONMENT_ID, orgId: DEFAULT_ORG_ID };
