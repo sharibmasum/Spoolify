@@ -10,6 +10,7 @@
     "start": "node index.js",
     "mock": "node mock-server.js",
     "seed-user": "node scripts/seed-user.js",
+    "migrate:postgres": "node scripts/migrate-to-postgres.js",
     "test:mainframe": "node scripts/test-mainframe-connection.js",
     "notify:test": "node scripts/send-test-notification.js",
     "test": "vitest run"
