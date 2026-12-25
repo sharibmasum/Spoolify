@@ -7,8 +7,10 @@ import { apiKeyAuth, createApiKeyStore } from "./lib/api-keys.js";
 import { currentUser, login, logout, me } from "./lib/auth.js";
 import { createAiRouter } from "./routes/ai-routes.js";
 import { createChainRouter } from "./routes/chain-routes.js";
-import { getSubmittedJcl, onJobFinished, recordStatus, recordSubmitted, setMemberRole } from "./lib/db.js";
+import { getSubmittedJcl, listUnfinishedJobs, onJobFinished, recordStatus, recordSubmitted, setMemberRole } from "./lib/db.js";
 import { createHistoryRouter } from "./routes/history-routes.js";
+import { createCallbackSender, createCallbackStore, encryptCallbackUrl, parseCallbackUrl } from "./lib/job-callbacks.js";
+import { createJobWatcher } from "./lib/job-watcher.js";
 import { createChainRunner } from "./lib/jobChains.js";
 import { createEnvironmentScope } from "./lib/environment-scope.js";
 import { createEnvironmentStore, ensureDefaultEnvironment, startHealthChecks } from "./lib/environments.js";
@@ -155,8 +157,8 @@ const route = (handler, resource) => async (req, res) => {
 // owner is the Spoolify user the job is for: the logged-in user, or the user who
 // created the schedule or chain. environmentId is where it runs and orgId that
 // environment's organization: the request's, or the schedule's or chain's own.
-// tags (scheduleId, or chainId and chainStep) say what submitted the job; see
-// recordSubmitted.
+// tags (scheduleId, or chainId and chainStep) say what submitted the job, and
+// callback is where to send its result; see recordSubmitted.
 async function submitJcl(jcl, { owner, environmentId, ...tags }) {
   if (typeof jcl !== "string" || !JOB_STATEMENT.test(jcl)) {
     throw new HttpError(400, "jcl must be a string containing a JOB statement");
@@ -184,6 +186,24 @@ onJobFinished(({ job, orgId, owner }) => {
   if (isFailedJob(job)) notify(orgId, jobFailedEvent(job, owner));
 });
 
+// Job callbacks (SPOOL-53): sent once the job's final status is saved.
+const sendCallbacks = createCallbackSender(createCallbackStore(HISTORY_SOURCE));
+onJobFinished(sendCallbacks);
+
+// Each look at a job also brings its history row up to date, as GET /api/jobs/:id does.
+async function lookUpJob(id, environmentId) {
+  const job = toApiJob(await findJob(buildSession(environmentId), id).catch(asHttpError), environmentId);
+  recordStatus(job, HISTORY_SOURCE);
+  return job;
+}
+
+// Sees jobs end when no browser is watching, so their callbacks and notifications
+// go out on time.
+const jobWatcher = createJobWatcher({
+  listUnfinished: (since) => listUnfinishedJobs(HISTORY_SOURCE, since),
+  look: lookUpJob,
+});
+
 const scheduler = createScheduler({
   source: HISTORY_SOURCE,
   onFailed: (schedule, orgId) => notify(orgId, scheduleFailedEvent(schedule)),
@@ -197,17 +217,22 @@ const chains = createChainRunner({
   source: HISTORY_SOURCE,
   onFinished: (chain, orgId) => notify(orgId, chainEvent(chain)),
   submit: (step, options) => submitJcl(step.jcl, options).catch(asHttpError),
-  // Each look at a chain's job also brings its history row up to date, as GET /api/jobs/:id does.
-  getJob: async (id, environmentId) => {
-    const job = toApiJob(await findJob(buildSession(environmentId), id).catch(asHttpError), environmentId);
-    recordStatus(job, HISTORY_SOURCE);
-    return job;
-  },
+  getJob: lookUpJob,
   // Matches the live job stream's poll interval.
   pollMs: POLL_MS,
 });
 // Starting and canceling a chain needs an operator, like submitting a job.
 app.use(createChainRouter(chains, { read, write }));
+
+// Checked and encrypted before the job is submitted, so a bad URL never runs a job.
+function readCallback(value, environmentId) {
+  try {
+    const url = parseCallbackUrl(value);
+    return url && encryptCallbackUrl(environmentId, url);
+  } catch (err) {
+    throw new HttpError(err.status ?? 500, err.message);
+  }
+}
 
 app.post(
   "/api/jobs",
@@ -217,7 +242,8 @@ app.post(
       throw new HttpError(415, "Content-Type must be application/json");
     }
     const { id: environmentId, orgId } = req.environment;
-    const apiJob = await submitJcl(req.body.jcl, { owner: req.username, environmentId, orgId });
+    const callback = readCallback(req.body.callbackUrl, environmentId);
+    const apiJob = await submitJcl(req.body.jcl, { owner: req.username, environmentId, orgId, callback });
     res.status(201).location(`/api/jobs/${apiJob.id}`).json(apiJob);
   })
 );
@@ -382,6 +408,8 @@ app.use((err, req, res, next) => {
 app.listen(PORT, () => {
   scheduler.start();
   chains.start();
+  jobWatcher.start();
+  sendCallbacks();
   // Printed last: the line means startup is over, including chains.start() marking
   // chains a previous process left running as failed (SPOOL-76).
   console.log(`Spoolify server listening on port ${PORT}`);
