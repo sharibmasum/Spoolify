@@ -1,0 +1,37 @@
+# Builds the server and web images, runs them, and smoke tests the result
+# (docs/deploy.md). On a pull request that is all. On main the same images are then
+# pushed to the GitHub Container Registry, tagged with the commit's SHA and "latest".
+name: Images
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+env:
+  SPOOLIFY_IMAGES: ghcr.io/sharibmasum/spoolify
+  SPOOLIFY_TAG: ${{ github.sha }}
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write # used only by the push step, which runs only on main
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build
+      - run: docker compose up -d --no-build --wait
+      - run: deploy/smoke.sh
+      - if: failure()
+        run: docker compose logs
+      - name: Push the images
+        if: github.event_name == 'push'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for image in "$SPOOLIFY_IMAGES-server" "$SPOOLIFY_IMAGES-web"; do
+            docker tag "$image:$SPOOLIFY_TAG" "$image:latest"
+            docker push "$image:$SPOOLIFY_TAG"
+            docker push "$image:latest"
+          done
