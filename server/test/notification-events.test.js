@@ -335,7 +335,8 @@ describe("a chain ending (jobChains.js onFinished)", () => {
     const chains = runner({}, () => { throw new Error("listener bug"); });
     const started = await chains.create({ owner: "MELINA", steps: steps("BUILD"), ...SCOPE });
     await vi.waitFor(async () => expect((await chains.get(started.id, SCOPE)).status).toBe("succeeded"));
-    expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/finish listener failed: listener bug/));
+    // The listener runs after the chain's result is saved.
+    await vi.waitFor(() => expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/finish listener failed: listener bug/)));
   });
 });
 
