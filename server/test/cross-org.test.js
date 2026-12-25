@@ -201,7 +201,7 @@ afterAll(() => {
 });
 
 const rowsOf = (orgId) =>
-  ["job_history", "schedules", "chains", "environments", "org_members", "notification_targets"].map((table) =>
+  ["job_history", "schedules", "chains", "environments", "org_members", "notification_targets", "api_keys"].map((table) =>
     db.prepare(`SELECT * FROM ${table} WHERE org_id = ? ORDER BY rowid`).all(orgId)
   );
 
@@ -264,12 +264,15 @@ describe("Gate T1: organizations can't reach each other", () => {
     expect(zosmf.changes).toEqual([]);
   });
 
-  it("org B's admin can't see or manage org A's organization, users or notification targets", async () => {
+  it("org B's admin can't see or manage org A's organization, users, notification targets or API keys", async () => {
     const target = { scope: "org", kind: "email", target: "a@example.com", events: ["job.failed"] };
     expect((await real.call(ORG_A.admin, "POST", "/api/notifications", target)).status).toBe(201);
+    const key = await real.call(ORG_A.admin, "POST", "/api/keys", { name: "ci", role: "operator" });
+    expect(key.status).toBe(201);
     const before = rowsOf(ORG_A.id);
 
     expect((await real.call(ORG_B.admin, "GET", "/api/notifications")).body).toEqual([]);
+    expect((await real.call(ORG_B.admin, "GET", "/api/keys")).body).toEqual([]);
     expect((await real.call(ORG_B.admin, "GET", "/api/orgs")).body.map((org) => org.id)).toEqual([ORG_B.id]);
     const environment = writeRoutes({ orgId: ORG_A.id }).management[0];
     for (const [method, path, body] of [
@@ -277,6 +280,7 @@ describe("Gate T1: organizations can't reach each other", () => {
       ["GET", `/api/orgs/${ORG_A.id}/environments`],
       ["POST", environment[2], environment[3]],
       ["PATCH", `/api/users/${ORG_A.viewer}`, { role: "admin" }],
+      ["DELETE", `/api/keys/${key.body.id}`],
     ]) {
       expect((await real.call(ORG_B.admin, method, path, body)).status, `${method} ${path}`).toBe(404);
     }

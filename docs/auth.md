@@ -47,6 +47,7 @@ routes, and `403` when the user's role is too low:
 | Create an organization | `POST /api/orgs` | platform admin |
 | Create a notification target | `POST /api/notifications` | operator for `scope: "user"`, admin for `scope: "org"` |
 | List notification targets | `GET /api/notifications` | operator |
+| Create, list or revoke API keys | `POST /api/keys`, `GET /api/keys`, `DELETE /api/keys/:id` | admin, with a login (not a key) |
 | Read an organization or its environments | `GET /api/orgs/:id`, `GET /api/orgs/:id/environments` | member of that org |
 | Get the signed-in user | `GET /api/me` | login |
 
@@ -143,6 +144,32 @@ organization with `seed-user`. Nothing removes a membership yet.
 `GET /api/me` returns `{ username, orgId, role }`, the PRD §9.3 shape. See
 [environments.md](environments.md) for organizations.
 
+## API keys (SPOOL-52, FR-25)
+
+A pipeline sends `Authorization: Bearer spk_…` instead of the session cookie.
+See [api.md](api.md#api-keys) for the routes and
+[ci-integration.md](ci-integration.md) for a pipeline.
+
+- **How a request is checked.** `apiKeyAuth` in `server/lib/api-keys.js` runs
+  before every route on both servers. It looks the key up and sets
+  `req.apiKeyUser`, which `currentUser(req)` returns in place of the session's
+  user, so every role and environment check works on a key unchanged. A key
+  wins over a session cookie on the same request.
+- **Revoking applies to the next request**, since nothing is cached. An unknown
+  or revoked key is `401` everywhere, even on reads that need no login, so a
+  pipeline can't mistake an anonymous answer for its own.
+- **Role and organization** are the key's own, fixed when it is created. They
+  don't follow its creator: demoting or moving that user leaves the key as it
+  was, so revoke it too. A key made by a platform admin has no platform rights.
+- **Owner.** What a key creates is owned by the user who created the key, so
+  their personal notification targets hear about it.
+- **Keys can't manage keys.** `/api/keys` needs a login, so a leaked admin key
+  can't create a replacement that outlives being revoked.
+- **Storage.** `api_keys` (SQLite migration 10) keeps a SHA-256 hash and the
+  first 12 characters, never the key. A fast hash is safe here because a key is
+  32 random bytes, not something a person chose. `last_used_at` is written at
+  most once a minute per key.
+
 ## Mock server
 
 The mock accepts any valid-format username and any non-empty password.
@@ -153,6 +180,7 @@ schedules, and chains routes can be called directly without signing in, by any
 role. The organization and user routes need a mock login. Every mock user is a
 platform admin and joins `org_default` as an `admin` on first login.
 `PATCH /api/users/:username` changes the role `GET /api/me` reports, with the
-same errors as the real server, but the mock never returns `403`.
+same errors as the real server. The mock returns `403` only to an API key with
+too low a role on the organization, user, notification, key and dataset routes.
 
 See [API contract](api.md#login) for request and response details.

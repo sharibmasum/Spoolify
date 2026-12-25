@@ -11,12 +11,14 @@ import { createHistoryRouter } from "./routes/history-routes.js";
 import { createChainRunner } from "./lib/jobChains.js";
 import { createLlm } from "./lib/llm.js";
 import { newTargetId, targetHint } from "./lib/notification-targets.js";
+import { createKeyRouter } from "./routes/key-routes.js";
 import { createNotificationRouter } from "./routes/notification-routes.js";
 import { createOrgRouter } from "./routes/org-routes.js";
 import { createScheduleRouter } from "./routes/schedule-routes.js";
 import { createUserRouter } from "./routes/user-routes.js";
 import { createScheduler } from "./lib/scheduler.js";
 import { SESSION_COOKIE, normalizeUsername } from "./lib/auth.js";
+import { apiKeyAuth, newApiKey, toApiKey } from "./lib/api-keys.js";
 import { validateDatasetPath } from "./lib/mainframe.js";
 
 const HISTORY_SOURCE = "mock";
@@ -26,6 +28,40 @@ const port = process.env.MOCK_PORT || 4000;
 
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
+
+// API keys (SPOOL-52), kept in memory with the same rules and shapes as the real server.
+const mockKeys = [];
+const mockKeyStore = {
+  createKey({ orgId, name, role, createdBy }) {
+    const { id, key, prefix, hash } = newApiKey();
+    const row = {
+      id,
+      org_id: orgId,
+      name,
+      role,
+      prefix,
+      hash,
+      created_by: createdBy,
+      created_at: new Date().toISOString(),
+      last_used_at: null,
+      revoked_at: null,
+    };
+    mockKeys.push(row);
+    return { ...toApiKey(row), key };
+  },
+  listKeys: (orgId) => mockKeys.filter((row) => row.org_id === orgId).map(toApiKey),
+  revokeKey(id, orgId) {
+    const row = mockKeys.find((entry) => entry.id === id && entry.org_id === orgId);
+    if (row) row.revoked_at ??= new Date().toISOString();
+    return row !== undefined;
+  },
+  useKey(hash) {
+    const row = mockKeys.find((entry) => entry.hash === hash && entry.revoked_at === null);
+    if (row) row.last_used_at = new Date().toISOString();
+    return row ?? null;
+  },
+};
+app.use(apiKeyAuth(mockKeyStore));
 
 // The mock has no real user database, so login accepts any username in the
 // valid format with any non-empty password (no bcrypt/db round-trip) — just
@@ -39,6 +75,7 @@ const mockSessions = new Map(); // token -> username
 const mockRoles = new Map(); // username -> role
 
 function mockUser(req) {
+  if (req.apiKeyUser) return req.apiKeyUser;
   const token = req.cookies?.[SESSION_COOKIE];
   const username = token ? mockSessions.get(token) : undefined;
   if (!username) return null;
@@ -85,6 +122,8 @@ app.use(
     },
   })
 );
+
+app.use(createKeyRouter(mockKeyStore, { currentUser: mockUser }));
 
 // Organizations and environments (SPOOL-38), kept in memory like the mock's jobs.
 // Every mock login is a platform admin in the default organization, which starts
