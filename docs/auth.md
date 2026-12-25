@@ -181,6 +181,6 @@ role. The organization and user routes need a mock login. Every mock user is a
 platform admin and joins `org_default` as an `admin` on first login.
 `PATCH /api/users/:username` changes the role `GET /api/me` reports, with the
 same errors as the real server. The mock returns `403` only to an API key with
-too low a role on the organization, user, notification and key routes.
+too low a role on the organization, user, notification, key and dataset routes.
 
 See [API contract](api.md#login) for request and response details.
